@@ -89,6 +89,17 @@ pub enum ModelError {
     DuplicateItem(ItemId),
     /// A group is nested deeper than the levels the model names.
     UnnamedLevel(ItemId),
+    /// A grading scale has no levels.
+    NoLevels,
+    /// Two levels of a grading scale share an id.
+    DuplicateLevel(LevelId),
+    /// A level that is not one of the grading scale's.
+    UnknownLevel(LevelId),
+    /// Two lessons of a course share an id.
+    DuplicateLesson(LessonId),
+    /// A course's grading scale is offered by another source version than
+    /// the one that holds the course.
+    WrongScale(SourceId),
 }
 
 impl fmt::Display for ModelError {
@@ -97,6 +108,16 @@ impl fmt::Display for ModelError {
             Self::DuplicateItem(id) => write!(f, "two groups or items share the id {id}"),
             Self::UnnamedLevel(id) => {
                 write!(f, "group {id} is nested deeper than the levels named")
+            }
+            Self::NoLevels => f.write_str("a grading scale has no levels"),
+            Self::DuplicateLevel(id) => write!(f, "two levels share the id {id}"),
+            Self::UnknownLevel(id) => write!(f, "{id} is not a level of the grading scale"),
+            Self::DuplicateLesson(id) => write!(f, "two lessons share the id {id}"),
+            Self::WrongScale(id) => {
+                write!(
+                    f,
+                    "the grading scale is offered by {id}, not the course's source"
+                )
             }
         }
     }
@@ -255,5 +276,350 @@ impl CompetencyModel {
     /// sub-items is not graded itself; its sub-items are.
     pub fn is_graded(&self, id: &ItemId) -> bool {
         self.criterion(id).is_some_and(|i| i.items.is_empty())
+    }
+
+    /// Why a record may not grade the item, or `None` where it may
+    /// ([`is_graded`](Self::is_graded)).
+    fn not_graded(&self, id: &ItemId) -> Option<NotGraded> {
+        fn in_items(items: &[Item], id: &ItemId) -> bool {
+            items.iter().any(|i| &i.id == id || in_items(&i.items, id))
+        }
+        fn in_groups(groups: &[Group], id: &ItemId, of: fn(&Group) -> &[Item]) -> bool {
+            groups
+                .iter()
+                .any(|g| in_items(of(g), id) || in_groups(&g.groups, id, of))
+        }
+        if self.is_graded(id) {
+            None
+        } else if self.criterion(id).is_some() {
+            Some(NotGraded::CriterionWithSubItems)
+        } else if self.group(id).is_some() {
+            Some(NotGraded::Group)
+        } else if in_groups(&self.groups, id, |g| &g.conditions) {
+            Some(NotGraded::Condition)
+        } else if in_groups(&self.groups, id, |g| &g.knowledge) {
+            Some(NotGraded::Knowledge)
+        } else {
+            Some(NotGraded::Unknown)
+        }
+    }
+}
+
+/// Why a record may not grade an item of a competency model.
+enum NotGraded {
+    Unknown,
+    Group,
+    Condition,
+    Knowledge,
+    CriterionWithSubItems,
+}
+
+/// A level of a grading scale, with its words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Level {
+    pub id: LevelId,
+    /// What the level means, as the scale's source words it.
+    pub words: String,
+}
+
+/// The scale a course's criteria are graded on, and which of its levels is
+/// the final standard: the competency standard required for the grant.
+///
+/// It has at least one level, no two with the same id, and its final standard
+/// is one of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GradingScale {
+    id: ScaleId,
+    source: SourceId,
+    title: String,
+    levels: Vec<Level>,
+    final_standard: LevelId,
+    notes: Vec<String>,
+}
+
+impl GradingScale {
+    /// `source` is the source version that offers the scale; `levels`, in
+    /// the order the source sets them out, which says nothing of which is
+    /// higher; `notes`, the source's notes to the scale, as worded.
+    pub fn new(
+        id: ScaleId,
+        source: SourceId,
+        title: String,
+        levels: Vec<Level>,
+        final_standard: LevelId,
+        notes: Vec<String>,
+    ) -> Result<Self, ModelError> {
+        if levels.is_empty() {
+            return Err(ModelError::NoLevels);
+        }
+        let mut ids = BTreeSet::new();
+        if let Some(twice) = levels.iter().find(|l| !ids.insert(&l.id)) {
+            return Err(ModelError::DuplicateLevel(twice.id.clone()));
+        }
+        if !ids.contains(&final_standard) {
+            return Err(ModelError::UnknownLevel(final_standard));
+        }
+        Ok(Self {
+            id,
+            source,
+            title,
+            levels,
+            final_standard,
+            notes,
+        })
+    }
+
+    pub fn id(&self) -> &ScaleId {
+        &self.id
+    }
+
+    /// The source version that offers the scale.
+    pub fn source(&self) -> &SourceId {
+        &self.source
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn levels(&self) -> &[Level] {
+        &self.levels
+    }
+
+    pub fn level(&self, id: &LevelId) -> Option<&Level> {
+        self.levels.iter().find(|l| &l.id == id)
+    }
+
+    /// The level that is the final standard.
+    pub fn final_standard(&self) -> &LevelId {
+        &self.final_standard
+    }
+
+    pub fn notes(&self) -> &[String] {
+        &self.notes
+    }
+}
+
+/// A criterion a dual lesson plans, with the standard it is required to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Required {
+    /// A graded item of the course's competency model.
+    pub item: ItemId,
+    /// A level of the course's grading scale.
+    pub standard: LevelId,
+}
+
+/// What a lesson plans: criteria graded to a required standard, or, in a
+/// solo lesson, criteria practised solo, with no standard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Planned {
+    Dual(Vec<Required>),
+    /// The items practised solo. A solo mark is not a grade: the lesson's
+    /// record grades nothing.
+    Solo(Vec<ItemId>),
+}
+
+/// A lesson of a course. Its phase and hours are as the source gives them,
+/// for display: the kernel reads nothing from them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lesson {
+    pub id: LessonId,
+    pub title: String,
+    /// The phase of the course it is in, as the source numbers it.
+    pub phase: u32,
+    /// The hours of dual instruction the source plans for it, `0.0` where it
+    /// plans none.
+    pub dual_hours: f64,
+    /// The hours of solo flight the source plans for it, `0.0` where it plans
+    /// none.
+    pub solo_hours: f64,
+    /// The hours of instrument time the source plans for it, `0.0` where it
+    /// plans none.
+    pub instrument_hours: f64,
+    pub planned: Planned,
+}
+
+/// A course: its lessons, the criteria each plans, and the competency model
+/// and grading scale they are read through.
+///
+/// Its scale is offered by the source version that holds it, no two lessons
+/// share an id, and each standard required is a level of the course's scale. Whether each item planned is one a record may grade needs
+/// the competency model too: [`Course::check`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Course {
+    id: CourseId,
+    source: SourceId,
+    title: String,
+    description: String,
+    competencies: SourceId,
+    scale: ScaleId,
+    lessons: Vec<Lesson>,
+}
+
+/// Why a course does not fit the competency model it is checked against.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CourseError {
+    /// The model is read from another source version than the course's
+    /// competencies.
+    WrongModel(SourceId),
+    /// A lesson plans an item the model does not hold.
+    UnknownItem { lesson: LessonId, item: ItemId },
+    /// A lesson plans a group, which a record does not grade.
+    Group { lesson: LessonId, item: ItemId },
+    /// A lesson plans an item of a group's conditions, which a record does
+    /// not grade.
+    Condition { lesson: LessonId, item: ItemId },
+    /// A lesson plans an item of a group's knowledge, which a record does
+    /// not grade.
+    Knowledge { lesson: LessonId, item: ItemId },
+    /// A lesson plans a criterion that lists sub-items: its sub-items are
+    /// graded, not it.
+    CriterionWithSubItems { lesson: LessonId, item: ItemId },
+}
+
+impl fmt::Display for CourseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::WrongModel(id) => write!(f, "the model of {id} is not the course's"),
+            Self::UnknownItem { lesson, item } => {
+                write!(
+                    f,
+                    "lesson {lesson} plans {item}, which the model does not hold"
+                )
+            }
+            Self::Group { lesson, item } => write!(f, "lesson {lesson} plans the group {item}"),
+            Self::Condition { lesson, item } => {
+                write!(
+                    f,
+                    "lesson {lesson} plans {item}, one of a group's conditions"
+                )
+            }
+            Self::Knowledge { lesson, item } => {
+                write!(
+                    f,
+                    "lesson {lesson} plans {item}, an item of a group's knowledge"
+                )
+            }
+            Self::CriterionWithSubItems { lesson, item } => {
+                write!(
+                    f,
+                    "lesson {lesson} plans {item}, whose sub-items are graded instead"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for CourseError {}
+
+impl Course {
+    /// `source` is the source version that holds the course; `description`,
+    /// the course's as the source words it; `competencies`, the source
+    /// version whose competency model the lessons' items are read through;
+    /// `scale`, the scale they are graded on. Refuses a scale offered by
+    /// another source version than `source`, a lesson id given twice, and a
+    /// standard required that is not a level of the scale.
+    pub fn new(
+        id: CourseId,
+        source: SourceId,
+        title: String,
+        description: String,
+        competencies: SourceId,
+        scale: &GradingScale,
+        lessons: Vec<Lesson>,
+    ) -> Result<Self, ModelError> {
+        if scale.source() != &source {
+            return Err(ModelError::WrongScale(scale.source().clone()));
+        }
+        let mut ids = BTreeSet::new();
+        for lesson in &lessons {
+            if !ids.insert(&lesson.id) {
+                return Err(ModelError::DuplicateLesson(lesson.id.clone()));
+            }
+            if let Planned::Dual(required) = &lesson.planned {
+                if let Some(r) = required.iter().find(|r| scale.level(&r.standard).is_none()) {
+                    return Err(ModelError::UnknownLevel(r.standard.clone()));
+                }
+            }
+        }
+        Ok(Self {
+            id,
+            source,
+            title,
+            description,
+            competencies,
+            scale: scale.id().clone(),
+            lessons,
+        })
+    }
+
+    /// Checks the course against the competency model its lessons' items are
+    /// read through: the model is that of the course's competencies, and
+    /// every item a lesson plans, dual or solo, is one a record may grade
+    /// ([`CompetencyModel::is_graded`]).
+    pub fn check(&self, model: &CompetencyModel) -> Result<(), CourseError> {
+        if model.source() != &self.competencies {
+            return Err(CourseError::WrongModel(model.source().clone()));
+        }
+        for lesson in &self.lessons {
+            let items: Vec<&ItemId> = match &lesson.planned {
+                Planned::Dual(required) => required.iter().map(|r| &r.item).collect(),
+                Planned::Solo(items) => items.iter().collect(),
+            };
+            for item in items {
+                let Some(reason) = model.not_graded(item) else {
+                    continue;
+                };
+                let (lesson, item) = (lesson.id.clone(), item.clone());
+                return Err(match reason {
+                    NotGraded::Unknown => CourseError::UnknownItem { lesson, item },
+                    NotGraded::Group => CourseError::Group { lesson, item },
+                    NotGraded::Condition => CourseError::Condition { lesson, item },
+                    NotGraded::Knowledge => CourseError::Knowledge { lesson, item },
+                    NotGraded::CriterionWithSubItems => {
+                        CourseError::CriterionWithSubItems { lesson, item }
+                    }
+                });
+            }
+        }
+        Ok(())
+    }
+
+    pub fn id(&self) -> &CourseId {
+        &self.id
+    }
+
+    /// The source version that holds the course.
+    pub fn source(&self) -> &SourceId {
+        &self.source
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// The course's description, as the source words it.
+    pub fn description(&self) -> &str {
+        &self.description
+    }
+
+    /// The source version whose competency model the lessons' items are read
+    /// through.
+    pub fn competencies(&self) -> &SourceId {
+        &self.competencies
+    }
+
+    /// The grading scale, offered by the same source as the course.
+    pub fn scale(&self) -> &ScaleId {
+        &self.scale
+    }
+
+    /// The lessons, in the course's order.
+    pub fn lessons(&self) -> &[Lesson] {
+        &self.lessons
+    }
+
+    pub fn lesson(&self, id: &LessonId) -> Option<&Lesson> {
+        self.lessons.iter().find(|l| &l.id == id)
     }
 }
