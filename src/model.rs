@@ -529,6 +529,78 @@ pub struct TrainingRecord {
     pub proceed: bool,
 }
 
+/// Why a training record does not fit the course and scale it is checked
+/// against.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecordError {
+    /// The record is of another course.
+    WrongCourse(CourseId),
+    /// The scale is not the course's.
+    WrongScale(ScaleId),
+    /// The record's lesson is not one of the course's.
+    UnknownLesson(LessonId),
+    /// A dual record of a lesson the course plans as solo.
+    DualRecordOfSoloLesson(LessonId),
+    /// A solo record of a lesson the course plans as dual.
+    SoloRecordOfDualLesson(LessonId),
+    /// A grade's level, required or achieved, that is not one of the scale's.
+    UnknownLevel(LevelId),
+}
+
+impl fmt::Display for RecordError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::WrongCourse(id) => write!(f, "the record is of course {id}, not this one"),
+            Self::WrongScale(id) => write!(f, "scale {id} is not the course's"),
+            Self::UnknownLesson(id) => write!(f, "the course has no lesson {id}"),
+            Self::DualRecordOfSoloLesson(id) => write!(f, "lesson {id} is solo, not dual"),
+            Self::SoloRecordOfDualLesson(id) => write!(f, "lesson {id} is dual, not solo"),
+            Self::UnknownLevel(id) => write!(f, "{id} is not a level of the grading scale"),
+        }
+    }
+}
+
+impl std::error::Error for RecordError {}
+
+impl TrainingRecord {
+    /// Checks the record against its course and the course's grading scale,
+    /// as read through the sources it cites: its lesson is one of the
+    /// course's, it is dual or solo as the lesson is, and each grade's levels
+    /// are the scale's. A solo record holds no assessments by its type.
+    /// Whether each graded item is in the competency model is not checked
+    /// here.
+    pub fn check(&self, course: &Course, scale: &GradingScale) -> Result<(), RecordError> {
+        if &self.course != course.id() {
+            return Err(RecordError::WrongCourse(self.course.clone()));
+        }
+        if scale.id() != course.scale() {
+            return Err(RecordError::WrongScale(scale.id().clone()));
+        }
+        let lesson = course
+            .lesson(&self.lesson)
+            .ok_or_else(|| RecordError::UnknownLesson(self.lesson.clone()))?;
+        match (&self.training, &lesson.planned) {
+            (Training::Dual(_), Planned::Solo(_)) => {
+                Err(RecordError::DualRecordOfSoloLesson(lesson.id.clone()))
+            }
+            (Training::Solo, Planned::Dual(_)) => {
+                Err(RecordError::SoloRecordOfDualLesson(lesson.id.clone()))
+            }
+            (Training::Solo, Planned::Solo(_)) => Ok(()),
+            (Training::Dual(assessments), Planned::Dual(_)) => {
+                let levels = assessments
+                    .iter()
+                    .flat_map(|a| &a.grades)
+                    .flat_map(|g| [&g.required, &g.achieved]);
+                match levels.into_iter().find(|l| scale.level(l).is_none()) {
+                    Some(level) => Err(RecordError::UnknownLevel(level.clone())),
+                    None => Ok(()),
+                }
+            }
+        }
+    }
+}
+
 /// The instructor's certification that a trainee is competent in a group of
 /// a competency model, annotating a training record. It is a record of the
 /// instructor's act: nothing in the kernel infers it.

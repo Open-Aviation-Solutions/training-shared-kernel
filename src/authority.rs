@@ -19,7 +19,8 @@ use std::fmt;
 pub use icao_shared_kernel::AuthorityId;
 
 use crate::model::{
-    CompetencyModel, Course, Enrolment, GradingScale, ItemId, SourceId, TermId, TrainingRecord,
+    CompetencyModel, Course, CourseId, Enrolment, GradingScale, ItemId, SourceId, TermId,
+    TrainingRecord,
 };
 
 /// One of an authority's terms, identified by its id.
@@ -39,15 +40,29 @@ pub enum SourceKind {
     Courses,
 }
 
-/// A source version an authority's data was read from.
+/// A source version an authority's data was read from, with what a host
+/// needs to credit it as its licence asks: the licence, the attribution in
+/// the words the publisher asks for, and what reading it into data changed.
+/// Each is as the authority's data words it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Source {
     pub id: SourceId,
     pub kind: SourceKind,
-    /// Its title, in the authority's words.
     pub title: String,
-    /// Which version of it, in the authority's words.
+    /// The publisher's reference for the document, such as its number.
+    pub reference: String,
+    /// Which version of it.
     pub version: String,
+    /// When the version took effect or was issued, as precisely as the
+    /// source says (`2023-06`, say).
+    pub date: String,
+    /// Where it is published.
+    pub url: String,
+    pub licence: String,
+    pub attribution: String,
+    /// What reading it into data changed, as a licence may ask to be
+    /// indicated.
+    pub changes: String,
 }
 
 /// Why an authority could not read a source.
@@ -58,6 +73,8 @@ pub enum SourceError {
     Unknown(SourceId),
     /// A source the authority knows, holding something else.
     WrongKind { source: SourceId, kind: SourceKind },
+    /// A course the source, known and of the right kind, does not hold.
+    UnknownCourse { source: SourceId, course: CourseId },
 }
 
 impl fmt::Display for SourceError {
@@ -65,6 +82,9 @@ impl fmt::Display for SourceError {
         match self {
             Self::Unknown(id) => write!(f, "source {id} is not known to this version"),
             Self::WrongKind { source, kind } => write!(f, "source {source} holds {kind:?}"),
+            Self::UnknownCourse { source, course } => {
+                write!(f, "source {source} holds no course {course}")
+            }
         }
     }
 }
