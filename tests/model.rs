@@ -128,6 +128,7 @@ fn level(id: &str) -> Level {
 fn scale(levels: Vec<Level>, final_standard: &str) -> Result<GradingScale, ModelError> {
     GradingScale::new(
         ScaleId::new("scale"),
+        SourceId::new("courses-1"),
         "A scale".into(),
         levels,
         LevelId::new(final_standard),
@@ -201,6 +202,10 @@ fn course(lessons: Vec<Lesson>) -> Result<Course, ModelError> {
 fn a_course_names_its_scale_and_finds_its_lessons() {
     let course = course(vec![dual("1", "low"), solo("2"), dual("3", "high")]).unwrap();
     assert_eq!(course.scale(), &ScaleId::new("scale"));
+    assert_eq!(
+        scale(vec![level("low")], "low").unwrap().source(),
+        &SourceId::new("courses-1")
+    );
     assert_eq!(course.source(), &SourceId::new("courses-1"));
     assert_eq!(course.competencies(), &SourceId::new("standards-1"));
     assert_eq!(course.description(), "What the course is.");
@@ -222,6 +227,31 @@ fn a_course_refuses_a_lesson_twice_and_a_standard_not_on_its_scale() {
     assert_eq!(
         course(vec![dual("1", "middle")]),
         Err(ModelError::UnknownLevel(LevelId::new("middle")))
+    );
+}
+
+#[test]
+fn a_course_refuses_a_scale_from_another_source() {
+    let other = GradingScale::new(
+        ScaleId::new("scale"),
+        SourceId::new("courses-2"),
+        "A scale".into(),
+        vec![level("low"), level("high")],
+        LevelId::new("high"),
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(
+        Course::new(
+            CourseId::new("course"),
+            SourceId::new("courses-1"),
+            "A course".into(),
+            "What the course is.".into(),
+            SourceId::new("standards-1"),
+            &other,
+            vec![dual("1", "low")],
+        ),
+        Err(ModelError::WrongScale(SourceId::new("courses-2")))
     );
 }
 
