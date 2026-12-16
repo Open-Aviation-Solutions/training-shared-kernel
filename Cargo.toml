@@ -16,3 +16,11 @@ include = ["/src", "/tests", "/README.md", "/LICENSE"]
 [lib]
 name = "training_shared_kernel"
 path = "src/lib.rs"
+
+[dependencies]
+icao-shared-kernel = "0.9"
+time = "0.3"
+uuid = "1"
+
+[dev-dependencies]
+time = { version = "0.3", features = ["macros"] }

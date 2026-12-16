@@ -13,7 +13,7 @@ read them before changing what the crate holds.
 
 ## Purpose and scope
 
-The crate is to hold, in one crate and two modules:
+The crate holds, in one crate and two modules:
 
 - **`model`**: what is trained and graded, in neutral terms: the competency
   model (performance criteria and their sub-items, nested in groups whose
@@ -31,11 +31,12 @@ The crate is to hold, in one crate and two modules:
   precondition for the instructor's certification, not the certification
   itself.
 
-Neither is written yet: the repository is set up first, and the crate follows
-in [#1](https://github.com/Open-Aviation-Solutions/training-shared-kernel/issues/1),
-once `icao-shared-kernel` releases the authority's identity it depends on.
-`src/lib.rs` declares the two modules, each with only its doc comment, until
-then.
+The kernel names none of an authority's levels: a competency model names
+its own (`CompetencyModel::levels`), and an authority's terms (its assessment
+types) are given by id and name through the trait. The models that hold an
+invariant (`CompetencyModel`, `GradingScale`, `Course`) check it in their
+constructor and keep their fields private; the rest are plain structs with
+public fields.
 
 Out of scope (do not add here): data (the competency standards, courses and
 grading scales are an authority's data, read through the authority; ADR 0001,

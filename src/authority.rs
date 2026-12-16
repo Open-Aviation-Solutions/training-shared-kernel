@@ -2,16 +2,113 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The interface a licensing authority implements to supply its rules. Not
-//! written yet; it is to hold (pilot-training's ADR 0002) the trait that
-//! gives:
+//! The interface a licensing authority implements to supply its rules
+//! (pilot-training's ADR 0002, option C): its identity and its sources; for
+//! each source, its competency model, grading scales and courses; its
+//! assessment types; and whether the final standard of each group of
+//! criteria whose competence the instructor certifies has been met on two
+//! separate flights, the precondition for the instructor's certification,
+//! not the certification itself.
 //!
-//! - the authority's identity, and the sources its data is read from;
-//! - for each source, which may be one it does not know, its competency
-//!   model, its grading scales (each level's words, and which level is the
-//!   final standard) and its courses;
-//! - its assessment types;
-//! - whether the final standard of each group of criteria whose competence the
-//!   instructor certifies has been met on two separate flights (CASA's
-//!   instance of the rule is AC 61-09 2.3.4): the precondition for the
-//!   instructor's certification of competence, not the certification itself.
+//! Every name and text an authority fills in here is its own, in its
+//! sources' words.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+pub use icao_shared_kernel::AuthorityId;
+
+use crate::model::{
+    CompetencyModel, Course, Enrolment, GradingScale, ItemId, SourceId, TermId, TrainingRecord,
+};
+
+/// One of an authority's terms, identified by its id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Term {
+    pub id: TermId,
+    /// Its name, in the authority's words, for display only.
+    pub name: String,
+}
+
+/// What a source version holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SourceKind {
+    /// Competency standards: a [`CompetencyModel`].
+    Competencies,
+    /// Courses, and the grading scales they are graded on.
+    Courses,
+}
+
+/// A source version an authority's data was read from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    pub id: SourceId,
+    pub kind: SourceKind,
+    /// Its title, in the authority's words.
+    pub title: String,
+    /// Which version of it, in the authority's words.
+    pub version: String,
+}
+
+/// Why an authority could not read a source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceError {
+    /// A source this version of the authority does not know: one released
+    /// after it, say. A host shows a record citing it by its own ids.
+    Unknown(SourceId),
+    /// A source the authority knows, holding something else.
+    WrongKind { source: SourceId, kind: SourceKind },
+}
+
+impl fmt::Display for SourceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unknown(id) => write!(f, "source {id} is not known to this version"),
+            Self::WrongKind { source, kind } => write!(f, "source {source} holds {kind:?}"),
+        }
+    }
+}
+
+impl std::error::Error for SourceError {}
+
+/// A licensing authority's training rules, as a training app calls them.
+///
+/// Object-safe, so a host holds `Box<dyn TrainingAuthority>`. Every model it
+/// returns or reads is the kernel's, so an authority depends on the kernel
+/// and never on the app.
+pub trait TrainingAuthority {
+    fn id(&self) -> &AuthorityId;
+
+    /// Every source version its data was read from, older ones included: a
+    /// record is read through the versions it cites.
+    fn sources(&self) -> Vec<Source>;
+
+    /// The competency standards a source of kind
+    /// [`Competencies`](SourceKind::Competencies) holds.
+    fn competency_model(&self, source: &SourceId) -> Result<CompetencyModel, SourceError>;
+
+    /// The grading scales a source of kind [`Courses`](SourceKind::Courses)
+    /// offers.
+    fn grading_scales(&self, source: &SourceId) -> Result<Vec<GradingScale>, SourceError>;
+
+    /// The courses a source of kind [`Courses`](SourceKind::Courses) holds.
+    fn courses(&self, source: &SourceId) -> Result<Vec<Course>, SourceError>;
+
+    /// The kinds of assessment a record's assessments may be, in the
+    /// authority's order.
+    fn assessment_types(&self) -> Vec<Term>;
+
+    /// For each group of criteria whose competence the instructor certifies,
+    /// by its id, whether the trainee's records show its final standard met
+    /// on two separate flights. `records` are the trainee's in the
+    /// enrolment's course; which groups are certified, and how the flights
+    /// are counted, are the authority's rules.
+    ///
+    /// The precondition for the instructor's certification of competence,
+    /// not the certification itself, which only the instructor makes.
+    fn final_standard_met_on_two_flights(
+        &self,
+        enrolment: &Enrolment,
+        records: &[TrainingRecord],
+    ) -> Result<BTreeMap<ItemId, bool>, SourceError>;
+}

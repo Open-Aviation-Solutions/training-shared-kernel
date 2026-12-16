@@ -24,6 +24,10 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use icao_shared_kernel::{AircraftRegistration, AircraftType, FlightDuration};
+use time::Date;
+use uuid::Uuid;
+
 macro_rules! string_id {
     ($(#[$doc:meta])* $name:ident) => {
         $(#[$doc])*
@@ -446,4 +450,95 @@ impl Course {
     pub fn lesson(&self, id: &LessonId) -> Option<&Lesson> {
         self.lessons.iter().find(|l| &l.id == id)
     }
+}
+
+/// A trainee's enrolment in a course.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Enrolment {
+    pub id: Uuid,
+    pub trainee: Uuid,
+    /// The source version that holds the course.
+    pub source: SourceId,
+    pub course: CourseId,
+}
+
+/// The source versions a training record was graded against. The record is
+/// read through them, not through what the authority's data holds now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordSources {
+    /// The competency model's, which its items' labels and text are read from.
+    pub competencies: SourceId,
+    /// The course's, which its lesson and grading scale are read from.
+    pub course: SourceId,
+}
+
+/// The flight a lesson was trained on. The records of one flight share its
+/// id, which is what tells one flight from two.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrainingFlight {
+    pub id: Uuid,
+    pub date: Date,
+    pub registration: AircraftRegistration,
+    pub aircraft_type: AircraftType,
+    pub flight_time: FlightDuration,
+}
+
+/// One criterion's grade in an assessment: the standard required, and the
+/// standard achieved, each a level of the course's grading scale.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Grade {
+    /// A graded item of the competency model.
+    pub item: ItemId,
+    pub required: LevelId,
+    pub achieved: LevelId,
+}
+
+/// An assessment of one of the kinds the authority declares, grading
+/// criteria.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Assessment {
+    /// One of the authority's assessment types.
+    pub kind: TermId,
+    /// The criteria graded, whether the lesson planned them or the instructor
+    /// added them.
+    pub grades: Vec<Grade>,
+}
+
+/// What a lesson's training was, as recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Training {
+    /// Dual instruction, with its assessments.
+    Dual(Vec<Assessment>),
+    /// A solo lesson: its record grades nothing.
+    Solo,
+}
+
+/// The training record of one lesson.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrainingRecord {
+    pub id: Uuid,
+    pub enrolment: Uuid,
+    pub sources: RecordSources,
+    pub course: CourseId,
+    pub lesson: LessonId,
+    pub instructor: Uuid,
+    pub flight: TrainingFlight,
+    pub training: Training,
+    pub comments: String,
+    /// Whether the trainee is to proceed to the next lesson.
+    pub proceed: bool,
+}
+
+/// The instructor's certification that a trainee is competent in a group of
+/// a competency model, annotating a training record. It is a record of the
+/// instructor's act: nothing in the kernel infers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Certification {
+    pub id: Uuid,
+    /// The training record it annotates, whose sources it is read through.
+    pub record: Uuid,
+    pub group: ItemId,
+    /// The instructor, or other person the authority allows, who certified it.
+    pub certified_by: Uuid,
+    pub date: Date,
 }
