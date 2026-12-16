@@ -21,28 +21,28 @@ pilot-training's
 
 ## Status
 
-Not yet released, and not yet written: the repository is set up, and the crate
-itself follows in [#1](https://github.com/Open-Aviation-Solutions/training-shared-kernel/issues/1).
-Its first release is to be `0.1.0`. Until `1.0` a breaking release is a minor
+Written, and not yet released: its first release is to be `0.1.0`
+([#1](https://github.com/Open-Aviation-Solutions/training-shared-kernel/issues/1)). Until `1.0` a breaking release is a minor
 version, so take it by a caret range, as
 [`INSTRUCTIONS.md`, "Consumers"](INSTRUCTIONS.md#consumers) sets out.
 
-What it is to hold, in two modules:
+What it holds, in two modules:
 
 - **`model`**: the competency model (performance criteria, nested in groups
   whose levels the authority names, with the conditions and knowledge attached
   to a group, each item with its stable id and text); a course's lessons, with
   the criteria each plans and the standard required, or a solo mark; the
   trainee's enrolment in a course; a training record of one lesson, citing the
-  source versions it was graded against, with its assessments; and a
-  certification of competence.
+  source versions it was graded against, with the flight it was trained on
+  (referenced by icao-shared-kernel's `Flight` id, with its aircraft) and its
+  assessments; and a certification of competence.
 - **`authority`**: the trait an authority implements (its sources, and in each
   its competency model, grading scales and courses; its assessment types; and
   whether the final standard of each group of criteria whose competence the
   instructor certifies has been met on two separate flights, the precondition
   for the instructor's certification).
 
-What it is not to hold:
+What it does not hold:
 
 - Any one State's rules. CASA's are to be in au-casa, and the kernel names
   none of CASA's levels.
@@ -67,8 +67,8 @@ their State's regulations.
 - **[au-casa](https://github.com/Open-Aviation-Solutions/au-casa)**: CASA's
   rules, which are to implement this crate's trait.
 - **[icao-shared-kernel](https://github.com/Open-Aviation-Solutions/icao-shared-kernel)**:
-  ICAO's terms, including the authority's identity, which this crate is to
-  depend on.
+  ICAO's terms, including the authority's identity, which this crate
+  depends on.
 
 ## Reporting a problem, and contributing
 
