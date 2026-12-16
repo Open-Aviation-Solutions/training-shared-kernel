@@ -122,7 +122,9 @@ pub trait TrainingAuthority {
     /// by its id, whether the trainee's records show its final standard met
     /// on two separate flights. `records` are the trainee's in the
     /// enrolment's course; which groups are certified, and how the flights
-    /// are counted, are the authority's rules.
+    /// are counted, are the authority's rules. Records of the same flight
+    /// are those whose [`Subject`](crate::model::Subject) references the same
+    /// icao-shared-kernel `Flight`.
     ///
     /// The precondition for the instructor's certification of competence,
     /// not the certification itself, which only the instructor makes.

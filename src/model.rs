@@ -13,8 +13,8 @@
 //!   required, or, in a solo lesson, without one, on a [`GradingScale`];
 //! - the trainee's [`Enrolment`] in a course;
 //! - a [`TrainingRecord`] of one lesson, citing the source versions it was
-//!   graded against, with the flight it was trained on and its
-//!   [`Assessment`]s;
+//!   graded against, with its [`Subject`] (the flight it was trained on) and
+//!   its [`Assessment`]s;
 //! - a [`Certification`] of competence, which the instructor makes and
 //!   records.
 //!
@@ -24,7 +24,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use icao_shared_kernel::{AircraftRegistration, AircraftType, FlightDuration};
+use icao_shared_kernel::{Aircraft, FlightDuration};
 use time::Date;
 use uuid::Uuid;
 
@@ -626,15 +626,24 @@ pub struct RecordSources {
     pub course: SourceId,
 }
 
-/// The flight a lesson was trained on. The records of one flight share its
-/// id, which is what tells one flight from two.
+/// What a lesson was trained on: a flight in an aircraft. It references
+/// icao-shared-kernel's `Flight` by id, as logbook-shared-kernel's entry
+/// does, and never embeds it.
+///
+/// Marked `#[non_exhaustive]` so that a session in a flight simulation
+/// training device (icao-shared-kernel's `FstdSession`, by id, with its
+/// device) can be added as a variant of its own when pilot-training#8
+/// settles how one is recorded.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TrainingFlight {
-    pub id: Uuid,
-    pub date: Date,
-    pub registration: AircraftRegistration,
-    pub aircraft_type: AircraftType,
-    pub flight_time: FlightDuration,
+#[non_exhaustive]
+pub enum Subject {
+    Flight {
+        /// icao-shared-kernel's `Flight`. The records of one flight reference
+        /// the same one, which is what tells one flight from two.
+        flight: Uuid,
+        /// The aircraft flown: its type designator and registration marks.
+        aircraft: Aircraft,
+    },
 }
 
 /// One criterion's grade in an assessment: the standard required, and the
@@ -676,19 +685,29 @@ pub struct TrainingRecord {
     pub course: CourseId,
     pub lesson: LessonId,
     pub instructor: Uuid,
-    pub flight: TrainingFlight,
+    /// The day the lesson was trained on.
+    pub date: Date,
+    pub subject: Subject,
+    /// The flight time the lesson took.
+    pub flight_time: FlightDuration,
     pub training: Training,
     pub comments: String,
     /// Whether the trainee is to proceed to the next lesson.
     pub proceed: bool,
 }
 
-/// Why a training record does not fit the course and scale it is checked
-/// against.
+/// Why a training record does not fit the competency model, course and scale
+/// it is checked against.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecordError {
+    /// The record cites other source versions than the course's: the course
+    /// is not the one it was graded against.
+    WrongSources(RecordSources),
     /// The record is of another course.
     WrongCourse(CourseId),
+    /// The competency model is read from another source version than the
+    /// course's competencies.
+    WrongModel(SourceId),
     /// The scale is not the course's.
     WrongScale(ScaleId),
     /// The record's lesson is not one of the course's.
@@ -699,17 +718,43 @@ pub enum RecordError {
     SoloRecordOfDualLesson(LessonId),
     /// A grade's level, required or achieved, that is not one of the scale's.
     UnknownLevel(LevelId),
+    /// A grade of an item the model does not hold.
+    UnknownItem(ItemId),
+    /// A grade of a group, which a record does not grade.
+    Group(ItemId),
+    /// A grade of an item of a group's conditions, which a record does not
+    /// grade.
+    Condition(ItemId),
+    /// A grade of an item of a group's knowledge, which a record does not
+    /// grade.
+    Knowledge(ItemId),
+    /// A grade of a criterion that lists sub-items: its sub-items are graded,
+    /// not it.
+    CriterionWithSubItems(ItemId),
 }
 
 impl fmt::Display for RecordError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::WrongSources(s) => write!(
+                f,
+                "the record cites {} and {}, not the course's sources",
+                s.course, s.competencies
+            ),
             Self::WrongCourse(id) => write!(f, "the record is of course {id}, not this one"),
+            Self::WrongModel(id) => write!(f, "the model of {id} is not the course's"),
             Self::WrongScale(id) => write!(f, "scale {id} is not the course's"),
             Self::UnknownLesson(id) => write!(f, "the course has no lesson {id}"),
             Self::DualRecordOfSoloLesson(id) => write!(f, "lesson {id} is solo, not dual"),
             Self::SoloRecordOfDualLesson(id) => write!(f, "lesson {id} is dual, not solo"),
             Self::UnknownLevel(id) => write!(f, "{id} is not a level of the grading scale"),
+            Self::UnknownItem(id) => write!(f, "the model does not hold {id}"),
+            Self::Group(id) => write!(f, "{id} is a group, which is not graded"),
+            Self::Condition(id) => write!(f, "{id} is one of a group's conditions"),
+            Self::Knowledge(id) => write!(f, "{id} is an item of a group's knowledge"),
+            Self::CriterionWithSubItems(id) => {
+                write!(f, "{id} lists sub-items, which are graded instead")
+            }
         }
     }
 }
@@ -717,15 +762,29 @@ impl fmt::Display for RecordError {
 impl std::error::Error for RecordError {}
 
 impl TrainingRecord {
-    /// Checks the record against its course and the course's grading scale,
-    /// as read through the sources it cites: its lesson is one of the
-    /// course's, it is dual or solo as the lesson is, and each grade's levels
-    /// are the scale's. A solo record holds no assessments by its type.
-    /// Whether each graded item is in the competency model is not checked
-    /// here.
-    pub fn check(&self, course: &Course, scale: &GradingScale) -> Result<(), RecordError> {
+    /// Checks the record against the competency model, course and grading
+    /// scale read through the sources it cites: it cites the course's
+    /// sources, the model is the course's and so is the scale, its lesson is
+    /// one of the course's, it is dual or solo as the lesson is, each grade's
+    /// levels are the scale's, and each item graded is one a record may grade
+    /// ([`CompetencyModel::is_graded`]). A solo record holds no assessments
+    /// by its type.
+    pub fn check(
+        &self,
+        model: &CompetencyModel,
+        course: &Course,
+        scale: &GradingScale,
+    ) -> Result<(), RecordError> {
+        if &self.sources.course != course.source()
+            || &self.sources.competencies != course.competencies()
+        {
+            return Err(RecordError::WrongSources(self.sources.clone()));
+        }
         if &self.course != course.id() {
             return Err(RecordError::WrongCourse(self.course.clone()));
+        }
+        if model.source() != course.competencies() {
+            return Err(RecordError::WrongModel(model.source().clone()));
         }
         if scale.id() != course.scale() {
             return Err(RecordError::WrongScale(scale.id().clone()));
@@ -733,25 +792,36 @@ impl TrainingRecord {
         let lesson = course
             .lesson(&self.lesson)
             .ok_or_else(|| RecordError::UnknownLesson(self.lesson.clone()))?;
-        match (&self.training, &lesson.planned) {
+        let assessments = match (&self.training, &lesson.planned) {
             (Training::Dual(_), Planned::Solo(_)) => {
-                Err(RecordError::DualRecordOfSoloLesson(lesson.id.clone()))
+                return Err(RecordError::DualRecordOfSoloLesson(lesson.id.clone()))
             }
             (Training::Solo, Planned::Dual(_)) => {
-                Err(RecordError::SoloRecordOfDualLesson(lesson.id.clone()))
+                return Err(RecordError::SoloRecordOfDualLesson(lesson.id.clone()))
             }
-            (Training::Solo, Planned::Solo(_)) => Ok(()),
-            (Training::Dual(assessments), Planned::Dual(_)) => {
-                let levels = assessments
-                    .iter()
-                    .flat_map(|a| &a.grades)
-                    .flat_map(|g| [&g.required, &g.achieved]);
-                match levels.into_iter().find(|l| scale.level(l).is_none()) {
-                    Some(level) => Err(RecordError::UnknownLevel(level.clone())),
-                    None => Ok(()),
-                }
+            (Training::Solo, Planned::Solo(_)) => return Ok(()),
+            (Training::Dual(assessments), Planned::Dual(_)) => assessments,
+        };
+        for grade in assessments.iter().flat_map(|a| &a.grades) {
+            if let Some(level) = [&grade.required, &grade.achieved]
+                .into_iter()
+                .find(|l| scale.level(l).is_none())
+            {
+                return Err(RecordError::UnknownLevel(level.clone()));
             }
+            let Some(reason) = model.not_graded(&grade.item) else {
+                continue;
+            };
+            let item = grade.item.clone();
+            return Err(match reason {
+                NotGraded::Unknown => RecordError::UnknownItem(item),
+                NotGraded::Group => RecordError::Group(item),
+                NotGraded::Condition => RecordError::Condition(item),
+                NotGraded::Knowledge => RecordError::Knowledge(item),
+                NotGraded::CriterionWithSubItems => RecordError::CriterionWithSubItems(item),
+            });
         }
+        Ok(())
     }
 }
 

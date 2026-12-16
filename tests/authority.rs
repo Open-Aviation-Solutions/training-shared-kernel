@@ -6,11 +6,15 @@
 //! the trait can be implemented and called through `dyn`. Its rules are
 //! illustrative, no authority's: an outermost group is met when it has
 //! items graded under it, at any depth, and each has been achieved at the
-//! final standard on two flights. Also checks records against their course.
+//! final standard on two flights, counting the records that reference one
+//! `Flight` as one flight. Also checks courses against their competency
+//! model, and records against their model, course and scale.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use icao_shared_kernel::{AircraftRegistration, AircraftType, FlightDuration, NationalityMark};
+use icao_shared_kernel::{
+    Aircraft, AircraftRegistration, AircraftType, FlightDuration, NationalityMark,
+};
 use time::macros::date;
 use training_shared_kernel::authority::{
     AuthorityId, Source, SourceError, SourceKind, Term, TrainingAuthority,
@@ -18,7 +22,7 @@ use training_shared_kernel::authority::{
 use training_shared_kernel::model::{
     Assessment, CompetencyModel, Course, CourseId, Enrolment, Grade, GradingScale, Group, Item,
     ItemId, Lesson, LessonId, Level, LevelId, Planned, RecordError, RecordSources, Required,
-    ScaleId, SourceId, TermId, Training, TrainingFlight, TrainingRecord,
+    ScaleId, SourceId, Subject, TermId, Training, TrainingRecord,
 };
 use uuid::Uuid;
 
@@ -49,6 +53,10 @@ impl Example {
 
     fn course(&self) -> Course {
         self.courses(&SourceId::new(COURSES)).unwrap().remove(0)
+    }
+
+    fn model(&self) -> CompetencyModel {
+        self.competency_model(&SourceId::new(STANDARDS)).unwrap()
     }
 
     fn scale() -> GradingScale {
@@ -134,6 +142,7 @@ impl TrainingAuthority for Example {
         let turn = item("turn", vec![item("left", vec![]), item("right", vec![])]);
         let mut brief = group("brief", vec![], vec![]);
         brief.knowledge = vec![item("weather", vec![])];
+        brief.conditions = vec![item("wind", vec![])];
         let groups = vec![
             // Criteria on the outermost group.
             group(
@@ -158,24 +167,35 @@ impl TrainingAuthority for Example {
 
     fn courses(&self, source: &SourceId) -> Result<Vec<Course>, SourceError> {
         self.known(source, SourceKind::Courses)?;
+        let lesson = |id: &str, title: &str, planned| Lesson {
+            id: LessonId::new(id),
+            title: title.into(),
+            phase: 1,
+            dual_hours: 1.0,
+            solo_hours: 0.0,
+            instrument_hours: 0.0,
+            planned,
+        };
         let lessons = vec![
-            Lesson {
-                id: LessonId::new("1"),
-                title: "Taxiing".into(),
-                planned: Planned::Dual(vec![Required {
+            lesson(
+                "1",
+                "Taxiing",
+                Planned::Dual(vec![Required {
                     item: ItemId::new("start"),
                     standard: LevelId::new("A"),
                 }]),
-            },
-            Lesson {
-                id: LessonId::new("2"),
-                title: "Taxiing solo".into(),
-                planned: Planned::Solo(vec![ItemId::new("start")]),
-            },
+            ),
+            lesson(
+                "2",
+                "Taxiing solo",
+                Planned::Solo(vec![ItemId::new("start")]),
+            ),
         ];
         let course = Course::new(
             CourseId::new("course"),
+            source.clone(),
             "A course".into(),
+            "Made up for the tests.".into(),
             SourceId::new(STANDARDS),
             &Self::scale(),
             lessons,
@@ -207,13 +227,15 @@ impl TrainingAuthority for Example {
         let scale = Self::scale();
         let mut flights: BTreeMap<&ItemId, BTreeSet<Uuid>> = BTreeMap::new();
         for record in records.iter().filter(|r| r.enrolment == enrolment.id) {
+            // Records of the same flight reference the same `Flight`; a
+            // subject that is not a flight is not counted.
+            let Subject::Flight { flight, .. } = &record.subject else {
+                continue;
+            };
             if let Training::Dual(assessments) = &record.training {
                 for grade in assessments.iter().flat_map(|a| &a.grades) {
                     if &grade.achieved == scale.final_standard() {
-                        flights
-                            .entry(&grade.item)
-                            .or_default()
-                            .insert(record.flight.id);
+                        flights.entry(&grade.item).or_default().insert(*flight);
                     }
                 }
             }
@@ -261,14 +283,16 @@ fn record(flight: u128, achieved: &str, items: &[&str]) -> TrainingRecord {
         course: CourseId::new("course"),
         lesson: LessonId::new("1"),
         instructor: Uuid::from_u128(3),
-        flight: TrainingFlight {
-            id: Uuid::from_u128(flight),
-            date: date!(2026 - 12 - 16),
-            registration: AircraftRegistration::new(NationalityMark::parse("ZK").unwrap(), "ABC")
-                .unwrap(),
-            aircraft_type: AircraftType::parse("C172").unwrap(),
-            flight_time: FlightDuration::new(60).unwrap(),
+        date: date!(2026 - 12 - 16),
+        subject: Subject::Flight {
+            flight: Uuid::from_u128(flight),
+            aircraft: Aircraft::with(
+                Uuid::from_u128(4),
+                AircraftType::parse("C172").unwrap(),
+                AircraftRegistration::new(NationalityMark::parse("ZK").unwrap(), "ABC").unwrap(),
+            ),
         },
+        flight_time: FlightDuration::new(60).unwrap(),
         training: Training::Dual(vec![Assessment {
             kind: TermId::new("formative"),
             grades: items.iter().map(|i| grade(i)).collect(),
@@ -289,6 +313,8 @@ fn met(records: &[TrainingRecord]) -> BTreeMap<ItemId, bool> {
 
 #[test]
 fn the_final_standard_on_two_flights_meets_the_precondition() {
+    // Two flights on the same day in the same aircraft are two flights: they
+    // reference different `Flight`s.
     let met = met(&[record(10, "A", TAXI), record(11, "A", TAXI)]);
     assert_eq!(met.get(&ItemId::new("taxi")), Some(&true));
     assert_eq!(met.get(&ItemId::new("land")), Some(&false));
@@ -296,7 +322,9 @@ fn the_final_standard_on_two_flights_meets_the_precondition() {
 
 #[test]
 fn two_records_of_one_flight_are_one_flight() {
-    let met = met(&[record(10, "A", TAXI), record(10, "A", TAXI)]);
+    let mut second = record(10, "A", TAXI);
+    second.id = Uuid::from_u128(200);
+    let met = met(&[record(10, "A", TAXI), second]);
     assert_eq!(met.get(&ItemId::new("taxi")), Some(&false));
 }
 
@@ -374,51 +402,51 @@ fn a_course_the_source_does_not_hold_is_refused() {
 
 #[test]
 fn a_record_fits_its_course_and_scale() {
-    let course = Example::new().course();
-    let scale = Example::scale();
-    assert_eq!(record(10, "A", TAXI).check(&course, &scale), Ok(()));
+    let example = Example::new();
+    let (model, course, scale) = (example.model(), example.course(), Example::scale());
+    assert_eq!(record(10, "A", TAXI).check(&model, &course, &scale), Ok(()));
     let mut solo = record(10, "A", TAXI);
     solo.lesson = LessonId::new("2");
     solo.training = Training::Solo;
-    assert_eq!(solo.check(&course, &scale), Ok(()));
+    assert_eq!(solo.check(&model, &course, &scale), Ok(()));
 }
 
 #[test]
 fn a_record_refuses_the_wrong_kind_of_lesson() {
-    let course = Example::new().course();
-    let scale = Example::scale();
+    let example = Example::new();
+    let (model, course, scale) = (example.model(), example.course(), Example::scale());
     let mut dual_of_solo = record(10, "A", TAXI);
     dual_of_solo.lesson = LessonId::new("2");
     assert_eq!(
-        dual_of_solo.check(&course, &scale),
+        dual_of_solo.check(&model, &course, &scale),
         Err(RecordError::DualRecordOfSoloLesson(LessonId::new("2")))
     );
     let mut solo_of_dual = record(10, "A", TAXI);
     solo_of_dual.training = Training::Solo;
     assert_eq!(
-        solo_of_dual.check(&course, &scale),
+        solo_of_dual.check(&model, &course, &scale),
         Err(RecordError::SoloRecordOfDualLesson(LessonId::new("1")))
     );
 }
 
 #[test]
 fn a_record_refuses_a_level_lesson_course_or_scale_not_its_own() {
-    let course = Example::new().course();
-    let scale = Example::scale();
+    let example = Example::new();
+    let (model, course, scale) = (example.model(), example.course(), Example::scale());
     assert_eq!(
-        record(10, "C", TAXI).check(&course, &scale),
+        record(10, "C", TAXI).check(&model, &course, &scale),
         Err(RecordError::UnknownLevel(LevelId::new("C")))
     );
     let mut lesson = record(10, "A", TAXI);
     lesson.lesson = LessonId::new("9");
     assert_eq!(
-        lesson.check(&course, &scale),
+        lesson.check(&model, &course, &scale),
         Err(RecordError::UnknownLesson(LessonId::new("9")))
     );
     let mut other = record(10, "A", TAXI);
     other.course = CourseId::new("other");
     assert_eq!(
-        other.check(&course, &scale),
+        other.check(&model, &course, &scale),
         Err(RecordError::WrongCourse(CourseId::new("other")))
     );
     let other_scale = GradingScale::new(
@@ -430,7 +458,102 @@ fn a_record_refuses_a_level_lesson_course_or_scale_not_its_own() {
     )
     .unwrap();
     assert_eq!(
-        record(10, "A", TAXI).check(&course, &other_scale),
+        record(10, "A", TAXI).check(&model, &course, &other_scale),
         Err(RecordError::WrongScale(ScaleId::new("other")))
+    );
+}
+
+#[test]
+fn the_example_course_plans_only_graded_items() {
+    let example = Example::new();
+    assert_eq!(example.course().check(&example.model()), Ok(()));
+}
+
+#[test]
+fn a_record_refuses_sources_not_its_courses() {
+    let example = Example::new();
+    let (model, course, scale) = (example.model(), example.course(), Example::scale());
+    let mut later_course = record(10, "A", TAXI);
+    later_course.sources.course = SourceId::new("courses-2");
+    assert_eq!(
+        later_course.check(&model, &course, &scale),
+        Err(RecordError::WrongSources(later_course.sources.clone()))
+    );
+    let mut later_standards = record(10, "A", TAXI);
+    later_standards.sources.competencies = SourceId::new("standards-2");
+    assert_eq!(
+        later_standards.check(&model, &course, &scale),
+        Err(RecordError::WrongSources(later_standards.sources.clone()))
+    );
+}
+
+#[test]
+fn a_record_refuses_a_model_not_its_courses() {
+    let example = Example::new();
+    let (course, scale) = (example.course(), Example::scale());
+    let other = CompetencyModel::new(
+        SourceId::new("standards-2"),
+        example.model().levels().to_vec(),
+        example.model().groups().to_vec(),
+    )
+    .unwrap();
+    assert_eq!(
+        record(10, "A", TAXI).check(&other, &course, &scale),
+        Err(RecordError::WrongModel(SourceId::new("standards-2")))
+    );
+}
+
+/// What checking a record grading `item` (and `start`, which is graded)
+/// answers.
+fn grading(item: &str) -> Result<(), RecordError> {
+    let example = Example::new();
+    let (model, course, scale) = (example.model(), example.course(), Example::scale());
+    record(10, "A", &["start", item]).check(&model, &course, &scale)
+}
+
+#[test]
+fn a_record_grades_criteria_without_sub_items_and_sub_items() {
+    for item in ["stop", "left", "right", "flare"] {
+        assert_eq!(grading(item), Ok(()), "{item}");
+    }
+}
+
+#[test]
+fn a_record_refuses_an_unknown_item() {
+    assert_eq!(
+        grading("unknown"),
+        Err(RecordError::UnknownItem(ItemId::new("unknown")))
+    );
+}
+
+#[test]
+fn a_record_refuses_a_group() {
+    assert_eq!(
+        grading("fly.1"),
+        Err(RecordError::Group(ItemId::new("fly.1")))
+    );
+}
+
+#[test]
+fn a_record_refuses_a_condition() {
+    assert_eq!(
+        grading("wind"),
+        Err(RecordError::Condition(ItemId::new("wind")))
+    );
+}
+
+#[test]
+fn a_record_refuses_knowledge() {
+    assert_eq!(
+        grading("weather"),
+        Err(RecordError::Knowledge(ItemId::new("weather")))
+    );
+}
+
+#[test]
+fn a_record_refuses_a_criterion_with_sub_items() {
+    assert_eq!(
+        grading("turn"),
+        Err(RecordError::CriterionWithSubItems(ItemId::new("turn")))
     );
 }

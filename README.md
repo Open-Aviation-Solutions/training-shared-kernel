@@ -33,8 +33,9 @@ What it holds, in two modules:
   to a group, each item with its stable id and text); a course's lessons, with
   the criteria each plans and the standard required, or a solo mark; the
   trainee's enrolment in a course; a training record of one lesson, citing the
-  source versions it was graded against, with its assessments; and a
-  certification of competence.
+  source versions it was graded against, with the flight it was trained on
+  (referenced by icao-shared-kernel's `Flight` id, with its aircraft) and its
+  assessments; and a certification of competence.
 - **`authority`**: the trait an authority implements (its sources, and in each
   its competency model, grading scales and courses; its assessment types; and
   whether the final standard of each group of criteria whose competence the

@@ -21,8 +21,9 @@ The crate holds, in one crate and two modules:
   group, held for display; each item with its stable id and text); a course's
   lessons, with the criteria each plans and the standard required, or a solo
   mark; the trainee's enrolment in a course; a training record of one lesson,
-  citing the source versions it was graded against, with a flight identity
-  and its assessments; and a certification of competence.
+  citing the source versions it was graded against, with its subject (the
+  flight, referenced by icao-shared-kernel's `Flight` id, never embedded, and
+  its aircraft) and its assessments; and a certification of competence.
 - **`authority`**: the trait an authority implements to supply its rules: its
   identity and its sources; per source, its competency model, grading scales
   and courses; its assessment types; and whether the final standard of each
