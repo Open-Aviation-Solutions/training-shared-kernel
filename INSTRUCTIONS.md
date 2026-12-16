@@ -25,9 +25,11 @@ The crate is to hold, in one crate and two modules:
   and its assessments; and a certification of competence.
 - **`authority`**: the trait an authority implements to supply its rules: its
   identity and its sources; per source, its competency model, grading scales
-  and courses; its assessment types; and whether each unit's final standard
-  has been met on two separate flights (AC 61-09 2.3.4), the precondition for
-  the instructor's certification, not the certification itself.
+  and courses; its assessment types; and whether the final standard of each
+  group of criteria whose competence the instructor certifies has been met on
+  two separate flights (CASA's instance of the rule is AC 61-09 2.3.4), the
+  precondition for the instructor's certification, not the certification
+  itself.
 
 Neither is written yet: the repository is set up first, and the crate follows
 in [#1](https://github.com/Open-Aviation-Solutions/training-shared-kernel/issues/1),

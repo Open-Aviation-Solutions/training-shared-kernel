@@ -11,6 +11,7 @@
 //!   model, its grading scales (each level's words, and which level is the
 //!   final standard) and its courses;
 //! - its assessment types;
-//! - whether each unit's final standard has been met on two separate flights
-//!   (AC 61-09 2.3.4): the precondition for the instructor's certification of
-//!   competence, not the certification itself.
+//! - whether the final standard of each group of criteria whose competence the
+//!   instructor certifies has been met on two separate flights (CASA's
+//!   instance of the rule is AC 61-09 2.3.4): the precondition for the
+//!   instructor's certification of competence, not the certification itself.

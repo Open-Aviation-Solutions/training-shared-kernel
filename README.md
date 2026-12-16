@@ -38,8 +38,9 @@ What it is to hold, in two modules:
   certification of competence.
 - **`authority`**: the trait an authority implements (its sources, and in each
   its competency model, grading scales and courses; its assessment types; and
-  whether each unit's final standard has been met on two separate flights, the
-  precondition for the instructor's certification).
+  whether the final standard of each group of criteria whose competence the
+  instructor certifies has been met on two separate flights, the precondition
+  for the instructor's certification).
 
 What it is not to hold:
 
