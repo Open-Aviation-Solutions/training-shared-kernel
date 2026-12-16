@@ -89,6 +89,14 @@ pub enum ModelError {
     DuplicateItem(ItemId),
     /// A group is nested deeper than the levels the model names.
     UnnamedLevel(ItemId),
+    /// A grading scale has no levels.
+    NoLevels,
+    /// Two levels of a grading scale share an id.
+    DuplicateLevel(LevelId),
+    /// A level that is not one of the grading scale's.
+    UnknownLevel(LevelId),
+    /// Two lessons of a course share an id.
+    DuplicateLesson(LessonId),
 }
 
 impl fmt::Display for ModelError {
@@ -98,6 +106,10 @@ impl fmt::Display for ModelError {
             Self::UnnamedLevel(id) => {
                 write!(f, "group {id} is nested deeper than the levels named")
             }
+            Self::NoLevels => f.write_str("a grading scale has no levels"),
+            Self::DuplicateLevel(id) => write!(f, "two levels share the id {id}"),
+            Self::UnknownLevel(id) => write!(f, "{id} is not a level of the grading scale"),
+            Self::DuplicateLesson(id) => write!(f, "two lessons share the id {id}"),
         }
     }
 }
@@ -255,5 +267,183 @@ impl CompetencyModel {
     /// sub-items is not graded itself; its sub-items are.
     pub fn is_graded(&self, id: &ItemId) -> bool {
         self.criterion(id).is_some_and(|i| i.items.is_empty())
+    }
+}
+
+/// A level of a grading scale, with its words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Level {
+    pub id: LevelId,
+    /// What the level means, as the scale's source words it.
+    pub words: String,
+}
+
+/// The scale a course's criteria are graded on, and which of its levels is
+/// the final standard: the competency standard required for the grant.
+///
+/// It has at least one level, no two with the same id, and its final standard
+/// is one of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GradingScale {
+    id: ScaleId,
+    title: String,
+    levels: Vec<Level>,
+    final_standard: LevelId,
+    notes: Vec<String>,
+}
+
+impl GradingScale {
+    /// `levels` in the order the source sets them out, which says nothing of
+    /// which is higher; `notes`, the source's notes to the scale, as worded.
+    pub fn new(
+        id: ScaleId,
+        title: String,
+        levels: Vec<Level>,
+        final_standard: LevelId,
+        notes: Vec<String>,
+    ) -> Result<Self, ModelError> {
+        if levels.is_empty() {
+            return Err(ModelError::NoLevels);
+        }
+        let mut ids = BTreeSet::new();
+        if let Some(twice) = levels.iter().find(|l| !ids.insert(&l.id)) {
+            return Err(ModelError::DuplicateLevel(twice.id.clone()));
+        }
+        if !ids.contains(&final_standard) {
+            return Err(ModelError::UnknownLevel(final_standard));
+        }
+        Ok(Self {
+            id,
+            title,
+            levels,
+            final_standard,
+            notes,
+        })
+    }
+
+    pub fn id(&self) -> &ScaleId {
+        &self.id
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn levels(&self) -> &[Level] {
+        &self.levels
+    }
+
+    pub fn level(&self, id: &LevelId) -> Option<&Level> {
+        self.levels.iter().find(|l| &l.id == id)
+    }
+
+    /// The level that is the final standard.
+    pub fn final_standard(&self) -> &LevelId {
+        &self.final_standard
+    }
+
+    pub fn notes(&self) -> &[String] {
+        &self.notes
+    }
+}
+
+/// A criterion a dual lesson plans, with the standard it is required to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Required {
+    /// A graded item of the course's competency model.
+    pub item: ItemId,
+    /// A level of the course's grading scale.
+    pub standard: LevelId,
+}
+
+/// What a lesson plans: criteria graded to a required standard, or, in a
+/// solo lesson, criteria practised solo, with no standard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Planned {
+    Dual(Vec<Required>),
+    /// The items practised solo. A solo mark is not a grade: the lesson's
+    /// record grades nothing.
+    Solo(Vec<ItemId>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lesson {
+    pub id: LessonId,
+    pub title: String,
+    pub planned: Planned,
+}
+
+/// A course: its lessons, the criteria each plans, and the competency model
+/// and grading scale they are read through.
+///
+/// No two lessons share an id, and each standard required is a level of the
+/// course's scale.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Course {
+    id: CourseId,
+    title: String,
+    competencies: SourceId,
+    scale: ScaleId,
+    lessons: Vec<Lesson>,
+}
+
+impl Course {
+    /// `competencies` is the source version whose competency model the
+    /// lessons' items are read through; `scale`, the scale they are graded
+    /// on. Refuses a lesson id given twice, and a standard required that is
+    /// not a level of the scale.
+    pub fn new(
+        id: CourseId,
+        title: String,
+        competencies: SourceId,
+        scale: &GradingScale,
+        lessons: Vec<Lesson>,
+    ) -> Result<Self, ModelError> {
+        let mut ids = BTreeSet::new();
+        for lesson in &lessons {
+            if !ids.insert(&lesson.id) {
+                return Err(ModelError::DuplicateLesson(lesson.id.clone()));
+            }
+            if let Planned::Dual(required) = &lesson.planned {
+                if let Some(r) = required.iter().find(|r| scale.level(&r.standard).is_none()) {
+                    return Err(ModelError::UnknownLevel(r.standard.clone()));
+                }
+            }
+        }
+        Ok(Self {
+            id,
+            title,
+            competencies,
+            scale: scale.id().clone(),
+            lessons,
+        })
+    }
+
+    pub fn id(&self) -> &CourseId {
+        &self.id
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// The source version whose competency model the lessons' items are read
+    /// through.
+    pub fn competencies(&self) -> &SourceId {
+        &self.competencies
+    }
+
+    /// The grading scale, offered by the same source as the course.
+    pub fn scale(&self) -> &ScaleId {
+        &self.scale
+    }
+
+    /// The lessons, in the course's order.
+    pub fn lessons(&self) -> &[Lesson] {
+        &self.lessons
+    }
+
+    pub fn lesson(&self, id: &LessonId) -> Option<&Lesson> {
+        self.lessons.iter().find(|l| &l.id == id)
     }
 }
