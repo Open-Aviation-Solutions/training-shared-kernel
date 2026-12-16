@@ -101,6 +101,9 @@ pub enum ModelError {
     UnknownLevel(LevelId),
     /// Two lessons of a course share an id.
     DuplicateLesson(LessonId),
+    /// A course's grading scale is offered by another source version than
+    /// the one that holds the course.
+    WrongScale(SourceId),
 }
 
 impl fmt::Display for ModelError {
@@ -114,6 +117,12 @@ impl fmt::Display for ModelError {
             Self::DuplicateLevel(id) => write!(f, "two levels share the id {id}"),
             Self::UnknownLevel(id) => write!(f, "{id} is not a level of the grading scale"),
             Self::DuplicateLesson(id) => write!(f, "two lessons share the id {id}"),
+            Self::WrongScale(id) => {
+                write!(
+                    f,
+                    "the grading scale is offered by {id}, not the course's source"
+                )
+            }
         }
     }
 }
@@ -325,6 +334,7 @@ pub struct Level {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GradingScale {
     id: ScaleId,
+    source: SourceId,
     title: String,
     levels: Vec<Level>,
     final_standard: LevelId,
@@ -332,10 +342,12 @@ pub struct GradingScale {
 }
 
 impl GradingScale {
-    /// `levels` in the order the source sets them out, which says nothing of
-    /// which is higher; `notes`, the source's notes to the scale, as worded.
+    /// `source` is the source version that offers the scale; `levels`, in
+    /// the order the source sets them out, which says nothing of which is
+    /// higher; `notes`, the source's notes to the scale, as worded.
     pub fn new(
         id: ScaleId,
+        source: SourceId,
         title: String,
         levels: Vec<Level>,
         final_standard: LevelId,
@@ -353,6 +365,7 @@ impl GradingScale {
         }
         Ok(Self {
             id,
+            source,
             title,
             levels,
             final_standard,
@@ -362,6 +375,11 @@ impl GradingScale {
 
     pub fn id(&self) -> &ScaleId {
         &self.id
+    }
+
+    /// The source version that offers the scale.
+    pub fn source(&self) -> &SourceId {
+        &self.source
     }
 
     pub fn title(&self) -> &str {
@@ -428,8 +446,8 @@ pub struct Lesson {
 /// A course: its lessons, the criteria each plans, and the competency model
 /// and grading scale they are read through.
 ///
-/// No two lessons share an id, and each standard required is a level of the
-/// course's scale. Whether each item planned is one a record may grade needs
+/// Its scale is offered by the source version that holds it, no two lessons
+/// share an id, and each standard required is a level of the course's scale. Whether each item planned is one a record may grade needs
 /// the competency model too: [`Course::check`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Course {
@@ -502,8 +520,9 @@ impl Course {
     /// `source` is the source version that holds the course; `description`,
     /// the course's as the source words it; `competencies`, the source
     /// version whose competency model the lessons' items are read through;
-    /// `scale`, the scale they are graded on. Refuses a lesson id given
-    /// twice, and a standard required that is not a level of the scale.
+    /// `scale`, the scale they are graded on. Refuses a scale offered by
+    /// another source version than `source`, a lesson id given twice, and a
+    /// standard required that is not a level of the scale.
     pub fn new(
         id: CourseId,
         source: SourceId,
@@ -513,6 +532,9 @@ impl Course {
         scale: &GradingScale,
         lessons: Vec<Lesson>,
     ) -> Result<Self, ModelError> {
+        if scale.source() != &source {
+            return Err(ModelError::WrongScale(scale.source().clone()));
+        }
         let mut ids = BTreeSet::new();
         for lesson in &lessons {
             if !ids.insert(&lesson.id) {

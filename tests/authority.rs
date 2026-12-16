@@ -66,6 +66,7 @@ impl Example {
         };
         GradingScale::new(
             ScaleId::new("scale"),
+            SourceId::new(COURSES),
             "Standards".into(),
             vec![level("B", "Still learning."), level("A", "Competent.")],
             LevelId::new("A"),
@@ -451,6 +452,7 @@ fn a_record_refuses_a_level_lesson_course_or_scale_not_its_own() {
     );
     let other_scale = GradingScale::new(
         ScaleId::new("other"),
+        SourceId::new(COURSES),
         "Other".into(),
         scale.levels().to_vec(),
         scale.final_standard().clone(),
