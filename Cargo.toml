@@ -1,0 +1,18 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+[package]
+name = "training-shared-kernel"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "MPL-2.0"
+description = "The models of a pilot's competency-based training, and the interface through which a licensing authority supplies its rules."
+repository = "https://github.com/Open-Aviation-Solutions/training-shared-kernel"
+readme = "README.md"
+include = ["/src", "/tests", "/README.md", "/LICENSE"]
+
+[lib]
+name = "training_shared_kernel"
+path = "src/lib.rs"
