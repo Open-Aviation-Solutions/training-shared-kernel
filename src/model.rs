@@ -730,7 +730,8 @@ pub enum RecordError {
     /// The competency model is read from another source version than the
     /// course's competencies.
     WrongModel(SourceId),
-    /// The scale is not the course's.
+    /// The scale is not the course's: it has another id, or is offered by
+    /// another source version than the course's.
     WrongScale(ScaleId),
     /// The record's lesson is not one of the course's.
     UnknownLesson(LessonId),
@@ -740,6 +741,13 @@ pub enum RecordError {
     SoloRecordOfDualLesson(LessonId),
     /// A grade's level, required or achieved, that is not one of the scale's.
     UnknownLevel(LevelId),
+    /// A grade of an item the lesson plans, with another standard required
+    /// than the lesson plans for it.
+    WrongRequired {
+        item: ItemId,
+        planned: LevelId,
+        recorded: LevelId,
+    },
     /// A grade of an item the model does not hold.
     UnknownItem(ItemId),
     /// A grade of a group, which a record does not grade.
@@ -770,6 +778,14 @@ impl fmt::Display for RecordError {
             Self::DualRecordOfSoloLesson(id) => write!(f, "lesson {id} is solo, not dual"),
             Self::SoloRecordOfDualLesson(id) => write!(f, "lesson {id} is dual, not solo"),
             Self::UnknownLevel(id) => write!(f, "{id} is not a level of the grading scale"),
+            Self::WrongRequired {
+                item,
+                planned,
+                recorded,
+            } => write!(
+                f,
+                "{item} is recorded as required to {recorded}, but the lesson plans {planned}"
+            ),
             Self::UnknownItem(id) => write!(f, "the model does not hold {id}"),
             Self::Group(id) => write!(f, "{id} is a group, which is not graded"),
             Self::Condition(id) => write!(f, "{id} is one of a group's conditions"),
@@ -786,11 +802,15 @@ impl std::error::Error for RecordError {}
 impl TrainingRecord {
     /// Checks the record against the competency model, course and grading
     /// scale read through the sources it cites: it cites the course's
-    /// sources, the model is the course's and so is the scale, its lesson is
-    /// one of the course's, it is dual or solo as the lesson is, each grade's
-    /// levels are the scale's, and each item graded is one a record may grade
-    /// ([`CompetencyModel::is_graded`]). A solo record holds no assessments
-    /// by its type.
+    /// sources, the model is the course's and so is the scale (by its id and
+    /// the source version that offers it), its lesson is one of the course's,
+    /// it is dual or solo as the lesson is, each grade's levels are the
+    /// scale's, each item graded is one a record may grade
+    /// ([`CompetencyModel::is_graded`]), and each grade of an item the lesson
+    /// plans requires the standard the lesson plans for it. An item the
+    /// instructor added, which the lesson does not plan, may be required to
+    /// any level of the scale. A solo record holds no assessments by its
+    /// type.
     pub fn check(
         &self,
         model: &CompetencyModel,
@@ -808,13 +828,13 @@ impl TrainingRecord {
         if model.source() != course.competencies() {
             return Err(RecordError::WrongModel(model.source().clone()));
         }
-        if scale.id() != course.scale() {
+        if scale.id() != course.scale() || scale.source() != course.source() {
             return Err(RecordError::WrongScale(scale.id().clone()));
         }
         let lesson = course
             .lesson(&self.lesson)
             .ok_or_else(|| RecordError::UnknownLesson(self.lesson.clone()))?;
-        let assessments = match (&self.training, &lesson.planned) {
+        let (assessments, planned) = match (&self.training, &lesson.planned) {
             (Training::Dual(_), Planned::Solo(_)) => {
                 return Err(RecordError::DualRecordOfSoloLesson(lesson.id.clone()))
             }
@@ -822,7 +842,7 @@ impl TrainingRecord {
                 return Err(RecordError::SoloRecordOfDualLesson(lesson.id.clone()))
             }
             (Training::Solo, Planned::Solo(_)) => return Ok(()),
-            (Training::Dual(assessments), Planned::Dual(_)) => assessments,
+            (Training::Dual(assessments), Planned::Dual(planned)) => (assessments, planned),
         };
         for grade in assessments.iter().flat_map(|a| &a.grades) {
             if let Some(level) = [&grade.required, &grade.achieved]
@@ -831,17 +851,25 @@ impl TrainingRecord {
             {
                 return Err(RecordError::UnknownLevel(level.clone()));
             }
-            let Some(reason) = model.not_graded(&grade.item) else {
-                continue;
-            };
-            let item = grade.item.clone();
-            return Err(match reason {
-                NotGraded::Unknown => RecordError::UnknownItem(item),
-                NotGraded::Group => RecordError::Group(item),
-                NotGraded::Condition => RecordError::Condition(item),
-                NotGraded::Knowledge => RecordError::Knowledge(item),
-                NotGraded::CriterionWithSubItems => RecordError::CriterionWithSubItems(item),
-            });
+            if let Some(reason) = model.not_graded(&grade.item) {
+                let item = grade.item.clone();
+                return Err(match reason {
+                    NotGraded::Unknown => RecordError::UnknownItem(item),
+                    NotGraded::Group => RecordError::Group(item),
+                    NotGraded::Condition => RecordError::Condition(item),
+                    NotGraded::Knowledge => RecordError::Knowledge(item),
+                    NotGraded::CriterionWithSubItems => RecordError::CriterionWithSubItems(item),
+                });
+            }
+            if let Some(plan) = planned.iter().find(|r| r.item == grade.item) {
+                if plan.standard != grade.required {
+                    return Err(RecordError::WrongRequired {
+                        item: grade.item.clone(),
+                        planned: plan.standard.clone(),
+                        recorded: grade.required.clone(),
+                    });
+                }
+            }
         }
         Ok(())
     }

@@ -17,7 +17,7 @@ use icao_shared_kernel::{
 };
 use time::macros::date;
 use training_shared_kernel::authority::{
-    AuthorityId, Source, SourceError, SourceKind, Term, TrainingAuthority,
+    AuthorityId, Source, SourceError, SourceFile, SourceKind, Term, TrainingAuthority,
 };
 use training_shared_kernel::model::{
     Assessment, CompetencyModel, Course, CourseId, Enrolment, Grade, GradingScale, Group, Item,
@@ -125,9 +125,15 @@ impl TrainingAuthority for Example {
             kind,
             title: format!("Made-up {id}"),
             reference: "MU-1".into(),
+            register_id: (kind == SourceKind::Competencies).then(|| "R2026-1".into()),
             version: "1".into(),
             date: "2026-12".into(),
             url: "https://example.org/made-up".into(),
+            files: vec![SourceFile {
+                name: format!("{id}.pdf, as downloaded"),
+                sha256: "0".repeat(64),
+            }],
+            read: date!(2026 - 12 - 16),
             licence: "Made up for the tests.".into(),
             attribution: "Made up.".into(),
             changes: "None.".into(),
@@ -363,6 +369,22 @@ fn a_source_unknown_or_of_the_wrong_kind_is_refused() {
 }
 
 #[test]
+fn a_source_carries_its_files_when_it_was_read_and_its_register_id() {
+    let sources = Example::new().sources();
+    let standards = &sources[0];
+    assert_eq!(standards.register_id.as_deref(), Some("R2026-1"));
+    assert_eq!(standards.read, date!(2026 - 12 - 16));
+    assert_eq!(
+        standards.files,
+        vec![SourceFile {
+            name: "standards-1.pdf, as downloaded".into(),
+            sha256: "0".repeat(64),
+        }]
+    );
+    assert_eq!(sources[1].register_id, None);
+}
+
+#[test]
 fn a_nested_group_is_met_through_its_criteria_sub_items() {
     let both = &["left", "right"];
     let met = met(&[record(10, "A", both), record(11, "A", both)]);
@@ -462,6 +484,71 @@ fn a_record_refuses_a_level_lesson_course_or_scale_not_its_own() {
     assert_eq!(
         record(10, "A", TAXI).check(&model, &course, &other_scale),
         Err(RecordError::WrongScale(ScaleId::new("other")))
+    );
+}
+
+#[test]
+fn a_record_refuses_the_courses_scale_id_from_another_source() {
+    let example = Example::new();
+    let (model, course, scale) = (example.model(), example.course(), Example::scale());
+    // A later version's scale, with the same id and reworded levels.
+    let later = GradingScale::new(
+        scale.id().clone(),
+        SourceId::new("courses-2"),
+        scale.title().into(),
+        vec![
+            Level {
+                id: LevelId::new("B"),
+                words: "Reworded.".into(),
+            },
+            Level {
+                id: LevelId::new("A"),
+                words: "Reworded too.".into(),
+            },
+        ],
+        scale.final_standard().clone(),
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(
+        record(10, "A", TAXI).check(&model, &course, &later),
+        Err(RecordError::WrongScale(ScaleId::new("scale")))
+    );
+}
+
+/// A record of lesson 1, which plans `start` to `A`, grading `item` as
+/// required to `required`.
+fn requiring(item: &str, required: &str) -> Result<(), RecordError> {
+    let example = Example::new();
+    let (model, course, scale) = (example.model(), example.course(), Example::scale());
+    let mut record = record(10, "A", &[item]);
+    if let Training::Dual(assessments) = &mut record.training {
+        assessments[0].grades[0].required = LevelId::new(required);
+    }
+    record.check(&model, &course, &scale)
+}
+
+#[test]
+fn a_record_refuses_a_planned_item_required_to_another_standard() {
+    assert_eq!(requiring("start", "A"), Ok(()));
+    assert_eq!(
+        requiring("start", "B"),
+        Err(RecordError::WrongRequired {
+            item: ItemId::new("start"),
+            planned: LevelId::new("A"),
+            recorded: LevelId::new("B"),
+        })
+    );
+}
+
+#[test]
+fn a_record_requires_an_added_item_to_any_level_of_the_scale() {
+    // Lesson 1 does not plan `stop`: the instructor added it.
+    assert_eq!(requiring("stop", "A"), Ok(()));
+    assert_eq!(requiring("stop", "B"), Ok(()));
+    assert_eq!(
+        requiring("stop", "C"),
+        Err(RecordError::UnknownLevel(LevelId::new("C")))
     );
 }
 

@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 pub use icao_shared_kernel::AuthorityId;
+use time::Date;
 
 use crate::model::{
     CompetencyModel, Course, CourseId, Enrolment, GradingScale, ItemId, SourceId, TermId,
@@ -40,10 +41,21 @@ pub enum SourceKind {
     Courses,
 }
 
-/// A source version an authority's data was read from, with what a host
-/// needs to credit it as its licence asks: the licence, the attribution in
-/// the words the publisher asks for, and what reading it into data changed.
-/// Each is as the authority's data words it.
+/// A file a source version was read from, with its SHA-256, so that the
+/// reading can be checked against the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceFile {
+    /// Which file it is, as the authority's data names it.
+    pub name: String,
+    /// Its SHA-256, in lowercase hexadecimal.
+    pub sha256: String,
+}
+
+/// A source version an authority's data was read from, as the authority's
+/// data holds its entry: what it is, the files read and when, and what a
+/// host needs to credit it as its licence asks: the licence, the
+/// attribution in the words the publisher asks for, and what reading it
+/// into data changed. Each is as the authority's data words it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Source {
     pub id: SourceId,
@@ -51,6 +63,10 @@ pub struct Source {
     pub title: String,
     /// The publisher's reference for the document, such as its number.
     pub reference: String,
+    /// The register's own id for this version, where the source is kept on
+    /// one that gives each version an id (a compilation on a register of
+    /// legislation, say).
+    pub register_id: Option<String>,
     /// Which version of it.
     pub version: String,
     /// When the version took effect or was issued, as precisely as the
@@ -58,6 +74,10 @@ pub struct Source {
     pub date: String,
     /// Where it is published.
     pub url: String,
+    /// The files read, each with its SHA-256.
+    pub files: Vec<SourceFile>,
+    /// The day it was read.
+    pub read: Date,
     pub licence: String,
     pub attribution: String,
     /// What reading it into data changed, as a licence may ask to be
