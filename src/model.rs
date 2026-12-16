@@ -2,19 +2,258 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! What is trained and graded, in neutral terms. Not written yet; it is to
-//! hold (pilot-training's ADR 0002):
+//! What is trained and graded, in neutral terms (pilot-training's ADR 0002,
+//! option C):
 //!
-//! - the competency model: performance criteria, and the sub-items listed
-//!   under one, nested in groups whose levels the authority names, with
-//!   conditions and knowledge attached to a group and held for display; each
-//!   item with its stable id and its text. The kernel names none of CASA's
-//!   levels.
-//! - a course's lessons, with the performance criteria each plans and the
-//!   standard required, or, in a solo lesson, a solo mark.
-//! - the trainee's enrolment in a course.
-//! - a training record of one lesson, citing the source versions it was
-//!   graded against, with a flight identity and its assessments, graded on a
-//!   scale the authority declares as required and as achieved (none in a
-//!   solo lesson).
-//! - a certification of competence, which the instructor makes and records.
+//! - the [`CompetencyModel`]: performance criteria, and the sub-items listed
+//!   under one, nested in [`Group`]s whose levels the authority names, with
+//!   conditions and knowledge attached to a group and held for display. The
+//!   kernel names none of an authority's levels;
+//! - a [`Course`]'s [`Lesson`]s, each planning criteria with the standard
+//!   required, or, in a solo lesson, without one, on a [`GradingScale`];
+//! - the trainee's [`Enrolment`] in a course;
+//! - a [`TrainingRecord`] of one lesson, citing the source versions it was
+//!   graded against, with the flight it was trained on and its
+//!   [`Assessment`]s;
+//! - a [`Certification`] of competence, which the instructor makes and
+//!   records.
+//!
+//! Nothing here holds an authority's data: the models are filled from it,
+//! through the authority (`crate::authority`).
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+macro_rules! string_id {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub struct $name(String);
+
+        impl $name {
+            pub fn new(id: impl Into<String>) -> Self {
+                Self(id.into())
+            }
+
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+    };
+}
+
+string_id!(
+    /// A source version an authority's data was read from, as the authority
+    /// lists it: a training record cites it, so the authority keeps it once
+    /// released.
+    SourceId
+);
+string_id!(
+    /// The stable id of a group or an item of a competency model. It is kept
+    /// when a later source version renumbers the item, so a record goes on
+    /// naming what it graded; the number is the item's [`label`](Item::label).
+    ItemId
+);
+string_id!(
+    /// A grading scale, within the source that offers it.
+    ScaleId
+);
+string_id!(
+    /// A level of a grading scale, as the scale writes it (`1`).
+    LevelId
+);
+string_id!(
+    /// A course, within the source that holds it.
+    CourseId
+);
+string_id!(
+    /// A lesson, within its course.
+    LessonId
+);
+string_id!(
+    /// One of an authority's terms, such as an assessment type: it means
+    /// something only within its authority.
+    TermId
+);
+
+/// Why a model was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelError {
+    /// Two groups or items of a competency model share an id.
+    DuplicateItem(ItemId),
+    /// A group is nested deeper than the levels the model names.
+    UnnamedLevel(ItemId),
+}
+
+impl fmt::Display for ModelError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DuplicateItem(id) => write!(f, "two groups or items share the id {id}"),
+            Self::UnnamedLevel(id) => {
+                write!(f, "group {id} is nested deeper than the levels named")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ModelError {}
+
+/// A performance criterion, an item of a group's conditions or knowledge, or
+/// a sub-item listed under one of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub id: ItemId,
+    /// What an instructor reads and writes for it in this source version: the
+    /// authority's reference (`A3.2(d)`), which a later version may renumber.
+    pub label: String,
+    /// As the source words it.
+    pub text: String,
+    /// The sub-items listed under it, in the source's order.
+    pub items: Vec<Item>,
+}
+
+/// A group of a competency model: at the outermost level, what an authority
+/// assesses competence in as a whole, and within it, the groups its criteria
+/// are listed in. The model names each level ([`CompetencyModel::levels`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group {
+    pub id: ItemId,
+    /// The authority's reference for it in this source version (`A3`).
+    pub label: String,
+    pub title: String,
+    /// Paragraphs the source sets before its contents, as it words them.
+    pub description: Vec<String>,
+    /// The groups nested in it, one level down.
+    pub groups: Vec<Group>,
+    /// Its performance criteria: what a record grades, where a criterion
+    /// lists no sub-items, and otherwise its sub-items.
+    pub criteria: Vec<Item>,
+    /// The conditions the criteria are performed under, held for display:
+    /// a record does not grade them.
+    pub conditions: Vec<Item>,
+    /// The knowledge the group requires, held for display: a record does not
+    /// grade it.
+    pub knowledge: Vec<Item>,
+}
+
+/// An authority's competency standards, as one source version holds them.
+///
+/// Every group and item has an id of its own, unique in the model, and no
+/// group is nested deeper than the levels the model names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompetencyModel {
+    source: SourceId,
+    levels: Vec<String>,
+    groups: Vec<Group>,
+}
+
+impl CompetencyModel {
+    /// `levels` names each level of group, the outermost first, in the
+    /// authority's words. Refuses an id given twice, and a group nested
+    /// deeper than the levels named.
+    pub fn new(
+        source: SourceId,
+        levels: Vec<String>,
+        groups: Vec<Group>,
+    ) -> Result<Self, ModelError> {
+        fn check_items<'a>(
+            items: &'a [Item],
+            ids: &mut BTreeSet<&'a ItemId>,
+        ) -> Result<(), ModelError> {
+            for item in items {
+                if !ids.insert(&item.id) {
+                    return Err(ModelError::DuplicateItem(item.id.clone()));
+                }
+                check_items(&item.items, ids)?;
+            }
+            Ok(())
+        }
+        fn check_groups<'a>(
+            groups: &'a [Group],
+            depth: usize,
+            levels: usize,
+            ids: &mut BTreeSet<&'a ItemId>,
+        ) -> Result<(), ModelError> {
+            for group in groups {
+                if depth >= levels {
+                    return Err(ModelError::UnnamedLevel(group.id.clone()));
+                }
+                if !ids.insert(&group.id) {
+                    return Err(ModelError::DuplicateItem(group.id.clone()));
+                }
+                check_items(&group.criteria, ids)?;
+                check_items(&group.conditions, ids)?;
+                check_items(&group.knowledge, ids)?;
+                check_groups(&group.groups, depth + 1, levels, ids)?;
+            }
+            Ok(())
+        }
+        check_groups(&groups, 0, levels.len(), &mut BTreeSet::new())?;
+        Ok(Self {
+            source,
+            levels,
+            groups,
+        })
+    }
+
+    /// The source version it was read from.
+    pub fn source(&self) -> &SourceId {
+        &self.source
+    }
+
+    /// The name of each level of group, the outermost first.
+    pub fn levels(&self) -> &[String] {
+        &self.levels
+    }
+
+    /// The outermost groups, in the source's order.
+    pub fn groups(&self) -> &[Group] {
+        &self.groups
+    }
+
+    /// A group at any level, by its id, with the name of its level.
+    pub fn group(&self, id: &ItemId) -> Option<(&Group, &str)> {
+        fn find<'a>(groups: &'a [Group], depth: usize, id: &ItemId) -> Option<(&'a Group, usize)> {
+            groups.iter().find_map(|g| {
+                if &g.id == id {
+                    Some((g, depth))
+                } else {
+                    find(&g.groups, depth + 1, id)
+                }
+            })
+        }
+        find(&self.groups, 0, id).map(|(g, depth)| (g, self.levels[depth].as_str()))
+    }
+
+    /// A performance criterion, or a sub-item listed under one, by its id.
+    pub fn criterion(&self, id: &ItemId) -> Option<&Item> {
+        fn in_items<'a>(items: &'a [Item], id: &ItemId) -> Option<&'a Item> {
+            items.iter().find_map(|i| {
+                if &i.id == id {
+                    Some(i)
+                } else {
+                    in_items(&i.items, id)
+                }
+            })
+        }
+        fn in_groups<'a>(groups: &'a [Group], id: &ItemId) -> Option<&'a Item> {
+            groups
+                .iter()
+                .find_map(|g| in_items(&g.criteria, id).or_else(|| in_groups(&g.groups, id)))
+        }
+        in_groups(&self.groups, id)
+    }
+
+    /// Whether a record grades the item: a performance criterion that lists
+    /// no sub-items, or a sub-item that lists none in turn. A criterion with
+    /// sub-items is not graded itself; its sub-items are.
+    pub fn is_graded(&self, id: &ItemId) -> bool {
+        self.criterion(id).is_some_and(|i| i.items.is_empty())
+    }
+}
