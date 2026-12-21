@@ -10,14 +10,15 @@
 //! `Flight` as one flight. Also checks courses against their competency
 //! model, and records against their model, course and scale.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use icao_shared_kernel::{
     Aircraft, AircraftRegistration, AircraftType, FlightDuration, NationalityMark,
 };
 use time::macros::date;
 use training_shared_kernel::authority::{
-    AuthorityId, Source, SourceError, SourceFile, SourceKind, Term, TrainingAuthority,
+    AuthorityId, FinalStandardMet, Source, SourceError, SourceFile, SourceKind, Term,
+    TrainingAuthority,
 };
 use training_shared_kernel::model::{
     Assessment, CompetencyModel, Course, CourseId, Enrolment, Grade, GradingScale, Group, Item,
@@ -231,22 +232,7 @@ impl TrainingAuthority for Example {
                 course: enrolment.course.clone(),
             })?;
         let model = self.competency_model(course.competencies())?;
-        let scale = Self::scale();
-        let mut flights: BTreeMap<&ItemId, BTreeSet<Uuid>> = BTreeMap::new();
-        for record in records.iter().filter(|r| r.enrolment == enrolment.id) {
-            // Records of the same flight reference the same `Flight`; a
-            // subject that is not a flight is not counted.
-            let Subject::Flight { flight, .. } = &record.subject else {
-                continue;
-            };
-            if let Training::Dual(assessments) = &record.training {
-                for grade in assessments.iter().flat_map(|a| &a.grades) {
-                    if &grade.achieved == scale.final_standard() {
-                        flights.entry(&grade.item).or_default().insert(*flight);
-                    }
-                }
-            }
-        }
+        let criteria = self.criteria_final_standard_met(enrolment, records)?;
         Ok(model
             .groups()
             .iter()
@@ -256,8 +242,58 @@ impl TrainingAuthority for Example {
                 let met = !items.is_empty()
                     && items
                         .iter()
-                        .all(|i| flights.get(i).is_some_and(|f| f.len() >= 2));
+                        .all(|i| criteria.get(i).is_some_and(|c| c.on_two_flights));
                 (g.id.clone(), met)
+            })
+            .collect())
+    }
+
+    fn criteria_final_standard_met(
+        &self,
+        enrolment: &Enrolment,
+        records: &[TrainingRecord],
+    ) -> Result<BTreeMap<ItemId, FinalStandardMet>, SourceError> {
+        let mut records: Vec<&TrainingRecord> = records
+            .iter()
+            .filter(|r| r.enrolment == enrolment.id)
+            .collect();
+        records.sort_by_key(|r| r.date);
+        // For each item graded, the flights on which it met the final
+        // standard, each with the records that show it.
+        let mut graded: BTreeMap<&ItemId, Vec<(Uuid, Vec<Uuid>)>> = BTreeMap::new();
+        for record in records {
+            self.known(&record.sources.course, SourceKind::Courses)?;
+            let scale = Self::scale();
+            let Training::Dual(assessments) = &record.training else {
+                continue;
+            };
+            for grade in assessments.iter().flat_map(|a| &a.grades) {
+                let flights = graded.entry(&grade.item).or_default();
+                if &grade.achieved != scale.final_standard() {
+                    continue;
+                }
+                // Records of the same flight reference the same `Flight`. This
+                // authority counts no other subject as an occasion, though an
+                // item graded on one is still in the answer.
+                let Subject::Flight { flight, .. } = &record.subject else {
+                    continue;
+                };
+                match flights.iter_mut().find(|(f, _)| f == flight) {
+                    // Graded twice in one record, it is shown by it once.
+                    Some((_, shown_by)) if shown_by.contains(&record.id) => {}
+                    Some((_, shown_by)) => shown_by.push(record.id),
+                    None => flights.push((*flight, vec![record.id])),
+                }
+            }
+        }
+        Ok(graded
+            .into_iter()
+            .map(|(item, flights)| {
+                let met = FinalStandardMet {
+                    on_two_flights: flights.len() >= 2,
+                    occasions: flights.into_iter().map(|(_, records)| records).collect(),
+                };
+                (item.clone(), met)
             })
             .collect())
     }
@@ -341,6 +377,74 @@ fn a_lower_level_or_a_solo_lesson_does_not_count() {
     solo.training = Training::Solo;
     let met = met(&[record(10, "A", TAXI), record(11, "B", TAXI), solo]);
     assert_eq!(met.get(&ItemId::new("taxi")), Some(&false));
+}
+
+/// A record as [`record`] makes, with its own id, on a day of December 2026.
+fn dated(id: u128, day: u8, flight: u128, achieved: &str, items: &[&str]) -> TrainingRecord {
+    let mut record = record(flight, achieved, items);
+    record.id = Uuid::from_u128(id);
+    record.date = date!(2026 - 12 - 01).replace_day(day).unwrap();
+    record
+}
+
+fn criteria(records: &[TrainingRecord]) -> BTreeMap<ItemId, FinalStandardMet> {
+    let authority: Box<dyn TrainingAuthority> = Box::new(Example::new());
+    authority
+        .criteria_final_standard_met(&enrolment(), records)
+        .unwrap()
+}
+
+fn occasions(ids: &[&[u128]], on_two_flights: bool) -> FinalStandardMet {
+    let records = |ids: &&[u128]| ids.iter().map(|id| Uuid::from_u128(*id)).collect();
+    FinalStandardMet {
+        occasions: ids.iter().map(records).collect(),
+        on_two_flights,
+    }
+}
+
+#[test]
+fn a_criterion_met_on_two_flights_lists_them_in_date_order() {
+    // Lesson 1 plans `start`; the instructor added `stop`.
+    let criteria = criteria(&[dated(2, 9, 11, "A", TAXI), dated(1, 8, 10, "A", TAXI)]);
+    let two = occasions(&[&[1], &[2]], true);
+    assert_eq!(criteria.get(&ItemId::new("start")), Some(&two));
+    assert_eq!(criteria.get(&ItemId::new("stop")), Some(&two));
+}
+
+#[test]
+fn a_criterion_met_in_two_records_of_one_flight_is_met_on_one_occasion() {
+    let criteria = criteria(&[
+        dated(1, 8, 10, "A", &["start"]),
+        dated(2, 8, 10, "A", &["start"]),
+        // A third record of the flight, which does not show it.
+        dated(3, 8, 10, "B", &["start"]),
+    ]);
+    assert_eq!(
+        criteria.get(&ItemId::new("start")),
+        Some(&occasions(&[&[1, 2]], false))
+    );
+}
+
+#[test]
+fn a_lower_grade_since_takes_no_occasion_away() {
+    let criteria = criteria(&[
+        dated(1, 8, 10, "A", &["start"]),
+        dated(2, 9, 11, "A", &["start"]),
+        dated(3, 10, 12, "B", &["start"]),
+    ]);
+    assert_eq!(
+        criteria.get(&ItemId::new("start")),
+        Some(&occasions(&[&[1], &[2]], true))
+    );
+}
+
+#[test]
+fn a_criterion_never_met_has_no_occasions_and_one_never_graded_no_answer() {
+    let criteria = criteria(&[dated(1, 8, 10, "B", &["start"])]);
+    assert_eq!(
+        criteria,
+        BTreeMap::from([(ItemId::new("start"), occasions(&[], false))])
+    );
 }
 
 #[test]

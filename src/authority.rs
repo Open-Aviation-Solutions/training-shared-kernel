@@ -5,7 +5,8 @@
 //! The interface a licensing authority implements to supply its rules
 //! (pilot-training's ADR 0002, option C): its identity and its sources; for
 //! each source, its competency model, grading scales and courses; its
-//! assessment types; and whether the final standard of each group of
+//! assessment types; on which separate flights the final standard of each
+//! criterion was met; and whether the final standard of each group of
 //! criteria whose competence the instructor certifies has been met on two
 //! separate flights, the precondition for the instructor's certification,
 //! not the certification itself.
@@ -18,6 +19,7 @@ use std::fmt;
 
 pub use icao_shared_kernel::AuthorityId;
 use time::Date;
+use uuid::Uuid;
 
 use crate::model::{
     CompetencyModel, Course, CourseId, Enrolment, GradingScale, ItemId, SourceId, TermId,
@@ -111,6 +113,19 @@ impl fmt::Display for SourceError {
 
 impl std::error::Error for SourceError {}
 
+/// The separate flights on which a trainee met a criterion's final standard,
+/// as [`TrainingAuthority::criteria_final_standard_met`] answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinalStandardMet {
+    /// One for each separate flight on which the final standard was met, in
+    /// date order: the ids of that flight's training records that show it.
+    /// Empty where the criterion was graded and has never met it.
+    pub occasions: Vec<Vec<Uuid>>,
+    /// Whether the occasions are enough, by the authority's rule: the final
+    /// standard met on two separate flights.
+    pub on_two_flights: bool,
+}
+
 /// A licensing authority's training rules, as a training app calls them.
 ///
 /// Object-safe, so a host holds `Box<dyn TrainingAuthority>`. Every model it
@@ -153,4 +168,26 @@ pub trait TrainingAuthority {
         enrolment: &Enrolment,
         records: &[TrainingRecord],
     ) -> Result<BTreeMap<ItemId, bool>, SourceError>;
+
+    /// For each criterion the trainee's records grade, by its id, the
+    /// separate flights on which its final standard was met, and whether
+    /// that is on two of them. `records` are the trainee's in the
+    /// enrolment's course; which grades count, and how the flights are
+    /// counted, are the authority's rules. A lower grade since takes no
+    /// occasion away.
+    ///
+    /// It answers for every item graded
+    /// ([`CompetencyModel::is_graded`]), whether the lesson planned it or
+    /// the instructor added it. One that is not in the answer was never
+    /// graded, and so has never met its final standard.
+    ///
+    /// It certifies nothing: it is what the answer for a group whose
+    /// competence the instructor certifies
+    /// ([`final_standard_met_on_two_flights`](Self::final_standard_met_on_two_flights))
+    /// is counted from.
+    fn criteria_final_standard_met(
+        &self,
+        enrolment: &Enrolment,
+        records: &[TrainingRecord],
+    ) -> Result<BTreeMap<ItemId, FinalStandardMet>, SourceError>;
 }

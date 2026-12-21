@@ -26,11 +26,15 @@ The crate holds, in one crate and two modules:
   its aircraft) and its assessments; and a certification of competence.
 - **`authority`**: the trait an authority implements to supply its rules: its
   identity and its sources; per source, its competency model, grading scales
-  and courses; its assessment types; and whether the final standard of each
-  group of criteria whose competence the instructor certifies has been met on
-  two separate flights (CASA's instance of the rule is AC 61-09 2.3.4), the
+  and courses; its assessment types; for each criterion the records grade, the
+  separate flights on which its final standard was met, by training record, and
+  whether that is on two of them; and whether the final standard of each group
+  of criteria whose competence the instructor certifies has been met on two
+  separate flights (CASA's instance of the rule is AC 61-09 2.3.4), the
   precondition for the instructor's certification, not the certification
-  itself.
+  itself. The answer for a criterion certifies nothing: it is what a certified
+  group's is counted from, so that an app counts no flights of its own. Neither
+  has a default, which would put one State's rule in the kernel.
 
 The kernel names none of an authority's levels: a competency model names
 its own (`CompetencyModel::levels`), and an authority's terms (its assessment
