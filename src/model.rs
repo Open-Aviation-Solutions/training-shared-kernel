@@ -331,7 +331,10 @@ pub struct Level {
 /// the final standard: the competency standard required for the grant.
 ///
 /// It has at least one level, no two with the same id, and its final standard
-/// is one of them.
+/// is one of them. Its levels run from the lowest to the highest. The final
+/// standard need not be the highest: an operator may develop a scale of its own
+/// (AC 61-09 5.2.6 lets a flight training operator do so), which may have a
+/// level above it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GradingScale {
     id: ScaleId,
@@ -343,9 +346,10 @@ pub struct GradingScale {
 }
 
 impl GradingScale {
-    /// `source` is the source version that offers the scale; `levels`, in
-    /// the order the source sets them out, which says nothing of which is
-    /// higher; `notes`, the source's notes to the scale, as worded.
+    /// `source` is the source version that offers the scale; `levels`, from
+    /// the lowest to the highest, whichever way the source sets them out;
+    /// `notes`, the source's notes to the scale, as worded. The order cannot be
+    /// checked here: it is for the caller to give it.
     pub fn new(
         id: ScaleId,
         source: SourceId,
@@ -387,12 +391,24 @@ impl GradingScale {
         &self.title
     }
 
+    /// The levels, from the lowest to the highest.
     pub fn levels(&self) -> &[Level] {
         &self.levels
     }
 
     pub fn level(&self, id: &LevelId) -> Option<&Level> {
         self.levels.iter().find(|l| &l.id == id)
+    }
+
+    /// Whether `level` is below `other`: before it in
+    /// [`levels`](Self::levels). No level is below itself. `None` where either
+    /// is not a level of this scale, which is not to be taken for "not below".
+    ///
+    /// [`LevelId`]'s own order is that of the ids' text, and says nothing of
+    /// the scale's: a scale's `3` may be below its `2`.
+    pub fn is_below(&self, level: &LevelId, other: &LevelId) -> Option<bool> {
+        let position = |id| self.levels.iter().position(|l| &l.id == id);
+        Some(position(level)? < position(other)?)
     }
 
     /// The level that is the final standard.

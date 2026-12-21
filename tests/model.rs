@@ -146,6 +146,40 @@ fn a_scale_has_levels_and_its_final_standard_is_one_of_them() {
     );
 }
 
+/// The levels are in the scale's order, which is not that of their ids.
+#[test]
+fn a_scale_says_which_of_its_levels_is_below_another() {
+    let ids = ["3", "2", "1"].map(LevelId::new);
+    let scale = scale(vec![level("3"), level("2"), level("1")], "1").unwrap();
+    for (i, lower) in ids.iter().enumerate() {
+        for (j, other) in ids.iter().enumerate() {
+            assert_eq!(
+                scale.is_below(lower, other),
+                Some(i < j),
+                "{lower} below {other}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_scale_compares_no_level_that_is_not_its_own() {
+    let scale = scale(vec![level("low"), level("high")], "high").unwrap();
+    let (low, unknown) = (LevelId::new("low"), LevelId::new("middle"));
+    assert_eq!(scale.is_below(&unknown, &low), None);
+    assert_eq!(scale.is_below(&low, &unknown), None);
+    assert_eq!(scale.is_below(&unknown, &unknown), None);
+}
+
+#[test]
+fn a_scale_may_have_a_level_above_its_final_standard() {
+    let scale = scale(vec![level("low"), level("met"), level("above")], "met").unwrap();
+    assert_eq!(
+        scale.is_below(scale.final_standard(), &LevelId::new("above")),
+        Some(true)
+    );
+}
+
 #[test]
 fn a_scale_refuses_no_levels_a_level_twice_and_an_unknown_final_standard() {
     assert_eq!(scale(vec![], "high"), Err(ModelError::NoLevels));

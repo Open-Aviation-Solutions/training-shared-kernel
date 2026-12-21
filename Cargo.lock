@@ -510,7 +510,7 @@ dependencies = [
 
 [[package]]
 name = "training-shared-kernel"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "icao-shared-kernel",
  "time",

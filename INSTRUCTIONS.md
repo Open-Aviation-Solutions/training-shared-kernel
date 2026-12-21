@@ -18,9 +18,13 @@ The crate holds, in one crate and two modules:
 - **`model`**: what is trained and graded, in neutral terms: the competency
   model (performance criteria and their sub-items, nested in groups whose
   levels the authority names, with conditions and knowledge attached to a
-  group, held for display; each item with its stable id and text); a course's
-  lessons, with the criteria each plans and the standard required, or a solo
-  mark; the trainee's enrolment in a course; a training record of one lesson,
+  group, held for display; each item with its stable id and text); a grading
+  scale, whose levels run from the lowest to the highest, one of them the final
+  standard, not necessarily the highest, and which answers whether one of its
+  levels is below another
+  ([#11](https://github.com/Open-Aviation-Solutions/training-shared-kernel/issues/11));
+  a course's lessons, with the criteria each plans and the standard required, or
+  a solo mark; the trainee's enrolment in a course; a training record of one lesson,
   citing the source versions it was graded against, with its subject (the
   flight, referenced by icao-shared-kernel's `Flight` id, never embedded, and
   its aircraft) and its assessments; and a certification of competence.
