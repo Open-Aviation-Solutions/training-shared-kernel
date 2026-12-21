@@ -24,6 +24,12 @@ The crate holds, in one crate and two modules:
   citing the source versions it was graded against, with its subject (the
   flight, referenced by icao-shared-kernel's `Flight` id, never embedded, and
   its aircraft) and its assessments; and a certification of competence.
+  A record is dual or solo as the lesson was flown, not as the lesson plans
+  it: `TrainingRecord::check` refuses neither difference, a dual record of a
+  lesson planned as solo being checked with no planned standard, and
+  `TrainingRecord::differs_from_plan` says which it is, for an application to
+  warn with. The kernel warns of nothing itself
+  ([#7](https://github.com/Open-Aviation-Solutions/training-shared-kernel/issues/7)).
 - **`authority`**: the trait an authority implements to supply its rules: its
   identity and its sources; per source, its competency model, grading scales
   and courses; its assessment types; for each criterion the records grade, the
