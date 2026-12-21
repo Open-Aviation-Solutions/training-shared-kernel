@@ -22,8 +22,8 @@ use training_shared_kernel::authority::{
 };
 use training_shared_kernel::model::{
     Assessment, CompetencyModel, Course, CourseId, Enrolment, Grade, GradingScale, Group, Item,
-    ItemId, Lesson, LessonId, Level, LevelId, Planned, RecordError, RecordSources, Required,
-    ScaleId, SourceId, Subject, TermId, Training, TrainingRecord,
+    ItemId, Lesson, LessonId, Level, LevelId, PlanDifference, Planned, RecordError, RecordSources,
+    Required, ScaleId, SourceId, Subject, TermId, Training, TrainingRecord,
 };
 use uuid::Uuid;
 
@@ -538,22 +538,78 @@ fn a_record_fits_its_course_and_scale() {
     assert_eq!(solo.check(&model, &course, &scale), Ok(()));
 }
 
+/// A dual record of lesson 2, which plans `start` solo, grading `item`.
+fn dual_of_solo(item: &str) -> TrainingRecord {
+    let mut record = record(10, "A", &[item]);
+    record.lesson = LessonId::new("2");
+    record
+}
+
+/// A solo record of lesson 1, which plans dual.
+fn solo_of_dual() -> TrainingRecord {
+    let mut record = record(10, "A", TAXI);
+    record.training = Training::Solo;
+    record
+}
+
 #[test]
-fn a_record_refuses_the_wrong_kind_of_lesson() {
+fn a_record_may_be_dual_where_the_lesson_plans_solo_or_solo_where_dual() {
     let example = Example::new();
     let (model, course, scale) = (example.model(), example.course(), Example::scale());
-    let mut dual_of_solo = record(10, "A", TAXI);
-    dual_of_solo.lesson = LessonId::new("2");
+    assert_eq!(solo_of_dual().check(&model, &course, &scale), Ok(()));
+    // `start` is planned solo and `stop` not at all: neither has a planned
+    // standard, so either may be required to any level of the scale.
+    for item in ["start", "stop"] {
+        for required in ["A", "B"] {
+            let mut record = dual_of_solo(item);
+            if let Training::Dual(assessments) = &mut record.training {
+                assessments[0].grades[0].required = LevelId::new(required);
+            }
+            assert_eq!(record.check(&model, &course, &scale), Ok(()));
+        }
+    }
+}
+
+#[test]
+fn a_dual_record_of_a_solo_lesson_is_checked_as_any_dual_record() {
+    let example = Example::new();
+    let (model, course, scale) = (example.model(), example.course(), Example::scale());
+    let mut required = dual_of_solo("start");
+    let mut achieved = dual_of_solo("start");
+    if let Training::Dual(assessments) = &mut required.training {
+        assessments[0].grades[0].required = LevelId::new("C");
+    }
+    if let Training::Dual(assessments) = &mut achieved.training {
+        assessments[0].grades[0].achieved = LevelId::new("C");
+    }
+    for record in [required, achieved] {
+        assert_eq!(
+            record.check(&model, &course, &scale),
+            Err(RecordError::UnknownLevel(LevelId::new("C")))
+        );
+    }
     assert_eq!(
-        dual_of_solo.check(&model, &course, &scale),
-        Err(RecordError::DualRecordOfSoloLesson(LessonId::new("2")))
+        dual_of_solo("unknown").check(&model, &course, &scale),
+        Err(RecordError::UnknownItem(ItemId::new("unknown")))
     );
-    let mut solo_of_dual = record(10, "A", TAXI);
-    solo_of_dual.training = Training::Solo;
+}
+
+#[test]
+fn a_record_says_how_it_differs_from_its_lessons_plan() {
+    let course = Example::new().course();
+    let lesson = |id: &str| course.lesson(&LessonId::new(id)).unwrap();
     assert_eq!(
-        solo_of_dual.check(&model, &course, &scale),
-        Err(RecordError::SoloRecordOfDualLesson(LessonId::new("1")))
+        dual_of_solo("start").differs_from_plan(lesson("2")),
+        Some(PlanDifference::DualOfPlannedSolo)
     );
+    assert_eq!(
+        solo_of_dual().differs_from_plan(lesson("1")),
+        Some(PlanDifference::SoloOfPlannedDual)
+    );
+    assert_eq!(record(10, "A", TAXI).differs_from_plan(lesson("1")), None);
+    let mut solo = solo_of_dual();
+    solo.lesson = LessonId::new("2");
+    assert_eq!(solo.differs_from_plan(lesson("2")), None);
 }
 
 #[test]

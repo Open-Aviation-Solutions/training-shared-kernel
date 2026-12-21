@@ -14,7 +14,8 @@
 //! - the trainee's [`Enrolment`] in a course;
 //! - a [`TrainingRecord`] of one lesson, citing the source versions it was
 //!   graded against, with its [`Subject`] (the flight it was trained on) and
-//!   its [`Assessment`]s;
+//!   its [`Assessment`]s. It is dual or solo as it was flown, and may differ
+//!   from what its lesson plans ([`PlanDifference`]);
 //! - a [`Certification`] of competence, which the instructor makes and
 //!   records.
 //!
@@ -418,8 +419,8 @@ pub struct Required {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Planned {
     Dual(Vec<Required>),
-    /// The items practised solo. A solo mark is not a grade: the lesson's
-    /// record grades nothing.
+    /// The items practised solo. A solo mark is not a grade: the lesson
+    /// plans no standard for them.
     Solo(Vec<ItemId>),
 }
 
@@ -694,8 +695,20 @@ pub struct Assessment {
 pub enum Training {
     /// Dual instruction, with its assessments.
     Dual(Vec<Assessment>),
-    /// A solo lesson: its record grades nothing.
+    /// Flown solo: the record grades nothing.
     Solo,
+}
+
+/// How a training record differs from what its lesson plans
+/// ([`TrainingRecord::differs_from_plan`]). The instructor records how the
+/// lesson was flown, so neither is refused: it is for an application to warn
+/// with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanDifference {
+    /// A dual record of a lesson the course plans as solo.
+    DualOfPlannedSolo,
+    /// A solo record of a lesson the course plans as dual.
+    SoloOfPlannedDual,
 }
 
 /// The training record of one lesson.
@@ -735,10 +748,6 @@ pub enum RecordError {
     WrongScale(ScaleId),
     /// The record's lesson is not one of the course's.
     UnknownLesson(LessonId),
-    /// A dual record of a lesson the course plans as solo.
-    DualRecordOfSoloLesson(LessonId),
-    /// A solo record of a lesson the course plans as dual.
-    SoloRecordOfDualLesson(LessonId),
     /// A grade's level, required or achieved, that is not one of the scale's.
     UnknownLevel(LevelId),
     /// A grade of an item the lesson plans, with another standard required
@@ -775,8 +784,6 @@ impl fmt::Display for RecordError {
             Self::WrongModel(id) => write!(f, "the model of {id} is not the course's"),
             Self::WrongScale(id) => write!(f, "scale {id} is not the course's"),
             Self::UnknownLesson(id) => write!(f, "the course has no lesson {id}"),
-            Self::DualRecordOfSoloLesson(id) => write!(f, "lesson {id} is solo, not dual"),
-            Self::SoloRecordOfDualLesson(id) => write!(f, "lesson {id} is dual, not solo"),
             Self::UnknownLevel(id) => write!(f, "{id} is not a level of the grading scale"),
             Self::WrongRequired {
                 item,
@@ -804,13 +811,16 @@ impl TrainingRecord {
     /// scale read through the sources it cites: it cites the course's
     /// sources, the model is the course's and so is the scale (by its id and
     /// the source version that offers it), its lesson is one of the course's,
-    /// it is dual or solo as the lesson is, each grade's levels are the
-    /// scale's, each item graded is one a record may grade
-    /// ([`CompetencyModel::is_graded`]), and each grade of an item the lesson
-    /// plans requires the standard the lesson plans for it. An item the
-    /// instructor added, which the lesson does not plan, may be required to
-    /// any level of the scale. A solo record holds no assessments by its
-    /// type.
+    /// each grade's levels are the scale's, each item graded is one a record
+    /// may grade ([`CompetencyModel::is_graded`]), and each grade of an item
+    /// the lesson plans a standard for requires that standard. An item the
+    /// lesson plans no standard for may be required to any level of the
+    /// scale: one the instructor added, or any item of a lesson planned as
+    /// solo. A solo record holds no assessments by its type.
+    ///
+    /// A record that is dual where the lesson plans solo, or solo where it
+    /// plans dual, is not refused:
+    /// [`differs_from_plan`](Self::differs_from_plan) says so.
     pub fn check(
         &self,
         model: &CompetencyModel,
@@ -834,15 +844,12 @@ impl TrainingRecord {
         let lesson = course
             .lesson(&self.lesson)
             .ok_or_else(|| RecordError::UnknownLesson(self.lesson.clone()))?;
-        let (assessments, planned) = match (&self.training, &lesson.planned) {
-            (Training::Dual(_), Planned::Solo(_)) => {
-                return Err(RecordError::DualRecordOfSoloLesson(lesson.id.clone()))
-            }
-            (Training::Solo, Planned::Dual(_)) => {
-                return Err(RecordError::SoloRecordOfDualLesson(lesson.id.clone()))
-            }
-            (Training::Solo, Planned::Solo(_)) => return Ok(()),
-            (Training::Dual(assessments), Planned::Dual(planned)) => (assessments, planned),
+        let Training::Dual(assessments) = &self.training else {
+            return Ok(());
+        };
+        let planned: &[Required] = match &lesson.planned {
+            Planned::Dual(required) => required,
+            Planned::Solo(_) => &[],
         };
         for grade in assessments.iter().flat_map(|a| &a.grades) {
             if let Some(level) = [&grade.required, &grade.achieved]
@@ -872,6 +879,18 @@ impl TrainingRecord {
             }
         }
         Ok(())
+    }
+
+    /// How the record differs from what `lesson`, the record's own, plans:
+    /// dual of a lesson planned as solo, or solo of one planned as dual.
+    /// `None` where it is as planned. It does not check the record
+    /// ([`check`](Self::check)).
+    pub fn differs_from_plan(&self, lesson: &Lesson) -> Option<PlanDifference> {
+        match (&self.training, &lesson.planned) {
+            (Training::Dual(_), Planned::Solo(_)) => Some(PlanDifference::DualOfPlannedSolo),
+            (Training::Solo, Planned::Dual(_)) => Some(PlanDifference::SoloOfPlannedDual),
+            (Training::Dual(_), Planned::Dual(_)) | (Training::Solo, Planned::Solo(_)) => None,
+        }
     }
 }
 
