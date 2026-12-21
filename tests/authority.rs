@@ -264,11 +264,6 @@ impl TrainingAuthority for Example {
         for record in records {
             self.known(&record.sources.course, SourceKind::Courses)?;
             let scale = Self::scale();
-            // Records of the same flight reference the same `Flight`; a
-            // subject that is not a flight is not counted.
-            let Subject::Flight { flight, .. } = &record.subject else {
-                continue;
-            };
             let Training::Dual(assessments) = &record.training else {
                 continue;
             };
@@ -277,6 +272,12 @@ impl TrainingAuthority for Example {
                 if &grade.achieved != scale.final_standard() {
                     continue;
                 }
+                // Records of the same flight reference the same `Flight`. This
+                // authority counts no other subject as an occasion, though an
+                // item graded on one is still in the answer.
+                let Subject::Flight { flight, .. } = &record.subject else {
+                    continue;
+                };
                 match flights.iter_mut().find(|(f, _)| f == flight) {
                     // Graded twice in one record, it is shown by it once.
                     Some((_, shown_by)) if shown_by.contains(&record.id) => {}
