@@ -37,8 +37,8 @@ What it holds, in two modules:
   (referenced by icao-shared-kernel's `Flight` id, with its aircraft) and its
   assessments; and a certification of competence.
 - **`authority`**: the trait an authority implements (its sources, and in each
-  its competency model, grading scales and courses; its assessment types; and
-  whether the final standard of each group of criteria whose competence the
+  its competency model, grading scales and courses; its assessment types; on
+  which separate flights each criterion's final standard was met; and whether the final standard of each group of criteria whose competence the
   instructor certifies has been met on two separate flights, the precondition
   for the instructor's certification).
 
