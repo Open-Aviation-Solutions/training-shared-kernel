@@ -685,13 +685,24 @@ pub enum Subject {
     },
 }
 
-/// One criterion's grade in an assessment: the standard required, and the
-/// standard achieved, each a level of the course's grading scale.
+/// One criterion's grade in an assessment: the standard achieved and, where
+/// there is one, the standard required, each a level of the course's grading
+/// scale.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Grade {
     /// A graded item of the competency model.
     pub item: ItemId,
-    pub required: LevelId,
+    /// The standard required of the item, a level of the course's scale.
+    ///
+    /// - An item the lesson plans a standard for holds that standard.
+    /// - A criterion the instructor added, one the lesson does not plan,
+    ///   holds `None` in a new record. A level is accepted there only so that
+    ///   older records can be read: [`TrainingRecord::check`] tests only that
+    ///   it is one of the scale's, and an application or authority is not to
+    ///   show it or go by it.
+    /// - An item of a lesson planned as solo, flown dual, has no standard in
+    ///   the plan. It may hold one that the instructor chose, or `None`.
+    pub required: Option<LevelId>,
     pub achieved: LevelId,
 }
 
@@ -766,8 +777,11 @@ pub enum RecordError {
     UnknownLesson(LessonId),
     /// A grade's level, required or achieved, that is not one of the scale's.
     UnknownLevel(LevelId),
-    /// A grade of an item the lesson plans, with another standard required
-    /// than the lesson plans for it.
+    /// A grade of an item the lesson plans a standard for, with no standard
+    /// required.
+    MissingRequired { item: ItemId, planned: LevelId },
+    /// A grade of an item the lesson plans a standard for, with another
+    /// standard required than that one.
     WrongRequired {
         item: ItemId,
         planned: LevelId,
@@ -801,6 +815,10 @@ impl fmt::Display for RecordError {
             Self::WrongScale(id) => write!(f, "scale {id} is not the course's"),
             Self::UnknownLesson(id) => write!(f, "the course has no lesson {id}"),
             Self::UnknownLevel(id) => write!(f, "{id} is not a level of the grading scale"),
+            Self::MissingRequired { item, planned } => write!(
+                f,
+                "{item} is recorded with no standard required, but the lesson plans {planned}"
+            ),
             Self::WrongRequired {
                 item,
                 planned,
@@ -829,10 +847,12 @@ impl TrainingRecord {
     /// the source version that offers it), its lesson is one of the course's,
     /// each grade's levels are the scale's, each item graded is one a record
     /// may grade ([`CompetencyModel::is_graded`]), and each grade of an item
-    /// the lesson plans a standard for requires that standard. An item the
-    /// lesson plans no standard for may be required to any level of the
-    /// scale: one the instructor added, or any item of a lesson planned as
-    /// solo. A solo record holds no assessments by its type.
+    /// the lesson plans a standard for requires that standard. Any other item
+    /// may have no standard required, or any level of the scale: for a
+    /// criterion the instructor added, a new record holds `None`, and a level
+    /// is accepted only so that older records can be read; for an item of a
+    /// lesson planned as solo, a level may be one the instructor chose
+    /// ([`Grade::required`]). A solo record holds no assessments by its type.
     ///
     /// A record that is dual where the lesson plans solo, or solo where it
     /// plans dual, is not refused:
@@ -868,8 +888,10 @@ impl TrainingRecord {
             Planned::Solo(_) => &[],
         };
         for grade in assessments.iter().flat_map(|a| &a.grades) {
-            if let Some(level) = [&grade.required, &grade.achieved]
-                .into_iter()
+            if let Some(level) = grade
+                .required
+                .iter()
+                .chain([&grade.achieved])
                 .find(|l| scale.level(l).is_none())
             {
                 return Err(RecordError::UnknownLevel(level.clone()));
@@ -885,12 +907,18 @@ impl TrainingRecord {
                 });
             }
             if let Some(plan) = planned.iter().find(|r| r.item == grade.item) {
-                if plan.standard != grade.required {
-                    return Err(RecordError::WrongRequired {
-                        item: grade.item.clone(),
-                        planned: plan.standard.clone(),
-                        recorded: grade.required.clone(),
-                    });
+                let item = grade.item.clone();
+                let planned = plan.standard.clone();
+                match &grade.required {
+                    None => return Err(RecordError::MissingRequired { item, planned }),
+                    Some(recorded) if *recorded != planned => {
+                        return Err(RecordError::WrongRequired {
+                            item,
+                            planned,
+                            recorded: recorded.clone(),
+                        });
+                    }
+                    Some(_) => {}
                 }
             }
         }
