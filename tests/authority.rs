@@ -313,7 +313,7 @@ fn enrolment() -> Enrolment {
 fn record(flight: u128, achieved: &str, items: &[&str]) -> TrainingRecord {
     let grade = |item: &str| Grade {
         item: ItemId::new(item),
-        required: LevelId::new("A"),
+        required: Some(LevelId::new("A")),
         achieved: LevelId::new(achieved),
     };
     TrainingRecord {
@@ -558,12 +558,13 @@ fn a_record_may_be_dual_where_the_lesson_plans_solo_or_solo_where_dual() {
     let (model, course, scale) = (example.model(), example.course(), Example::scale());
     assert_eq!(solo_of_dual().check(&model, &course, &scale), Ok(()));
     // `start` is planned solo and `stop` not at all: neither has a planned
-    // standard, so either may be required to any level of the scale.
+    // standard, so either may have no standard required, or, in an older
+    // record, any level of the scale.
     for item in ["start", "stop"] {
-        for required in ["A", "B"] {
+        for required in [None, Some("A"), Some("B")] {
             let mut record = dual_of_solo(item);
             if let Training::Dual(assessments) = &mut record.training {
-                assessments[0].grades[0].required = LevelId::new(required);
+                assessments[0].grades[0].required = required.map(LevelId::new);
             }
             assert_eq!(record.check(&model, &course, &scale), Ok(()));
         }
@@ -577,7 +578,7 @@ fn a_dual_record_of_a_solo_lesson_is_checked_as_any_dual_record() {
     let mut required = dual_of_solo("start");
     let mut achieved = dual_of_solo("start");
     if let Training::Dual(assessments) = &mut required.training {
-        assessments[0].grades[0].required = LevelId::new("C");
+        assessments[0].grades[0].required = Some(LevelId::new("C"));
     }
     if let Training::Dual(assessments) = &mut achieved.training {
         assessments[0].grades[0].achieved = LevelId::new("C");
@@ -677,22 +678,22 @@ fn a_record_refuses_the_courses_scale_id_from_another_source() {
 }
 
 /// A record of lesson 1, which plans `start` to `A`, grading `item` as
-/// required to `required`.
-fn requiring(item: &str, required: &str) -> Result<(), RecordError> {
+/// required to `required`, or with no standard required.
+fn requiring(item: &str, required: Option<&str>) -> Result<(), RecordError> {
     let example = Example::new();
     let (model, course, scale) = (example.model(), example.course(), Example::scale());
     let mut record = record(10, "A", &[item]);
     if let Training::Dual(assessments) = &mut record.training {
-        assessments[0].grades[0].required = LevelId::new(required);
+        assessments[0].grades[0].required = required.map(LevelId::new);
     }
     record.check(&model, &course, &scale)
 }
 
 #[test]
 fn a_record_refuses_a_planned_item_required_to_another_standard() {
-    assert_eq!(requiring("start", "A"), Ok(()));
+    assert_eq!(requiring("start", Some("A")), Ok(()));
     assert_eq!(
-        requiring("start", "B"),
+        requiring("start", Some("B")),
         Err(RecordError::WrongRequired {
             item: ItemId::new("start"),
             planned: LevelId::new("A"),
@@ -702,12 +703,34 @@ fn a_record_refuses_a_planned_item_required_to_another_standard() {
 }
 
 #[test]
-fn a_record_requires_an_added_item_to_any_level_of_the_scale() {
-    // Lesson 1 does not plan `stop`: the instructor added it.
-    assert_eq!(requiring("stop", "A"), Ok(()));
-    assert_eq!(requiring("stop", "B"), Ok(()));
+fn a_record_refuses_a_planned_item_with_no_standard_required() {
+    let refused = requiring("start", None);
     assert_eq!(
-        requiring("stop", "C"),
+        refused,
+        Err(RecordError::MissingRequired {
+            item: ItemId::new("start"),
+            planned: LevelId::new("A"),
+        })
+    );
+    assert_eq!(
+        refused.unwrap_err().to_string(),
+        "start is recorded with no standard required, but the lesson plans A"
+    );
+}
+
+#[test]
+fn a_record_takes_an_added_item_with_no_standard_required() {
+    // Lesson 1 does not plan `stop`: the instructor added it.
+    assert_eq!(requiring("stop", None), Ok(()));
+}
+
+#[test]
+fn a_record_takes_an_added_item_required_to_any_level_of_the_scale() {
+    // As records made before the standard could be left out hold it.
+    assert_eq!(requiring("stop", Some("A")), Ok(()));
+    assert_eq!(requiring("stop", Some("B")), Ok(()));
+    assert_eq!(
+        requiring("stop", Some("C")),
         Err(RecordError::UnknownLevel(LevelId::new("C")))
     );
 }

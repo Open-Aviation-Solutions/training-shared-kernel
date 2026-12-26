@@ -35,7 +35,8 @@ What it holds, in two modules:
   trainee's enrolment in a course; a training record of one lesson, citing the
   source versions it was graded against, with the flight it was trained on
   (referenced by icao-shared-kernel's `Flight` id, with its aircraft) and its
-  assessments; and a certification of competence.
+  assessments, whose grades hold a standard required only where the lesson
+  plans one; and a certification of competence.
 - **`authority`**: the trait an authority implements (its sources, and in each
   its competency model, grading scales and courses; its assessment types; on
   which separate flights each criterion's final standard was met; and whether the final standard of each group of criteria whose competence the

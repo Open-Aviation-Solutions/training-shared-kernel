@@ -28,6 +28,11 @@ The crate holds, in one crate and two modules:
   citing the source versions it was graded against, with its subject (the
   flight, referenced by icao-shared-kernel's `Flight` id, never embedded, and
   its aircraft) and its assessments; and a certification of competence.
+  A grade's standard required is optional: the grade of an item the lesson
+  plans a standard for holds that one, and another item's holds none. A level
+  is still accepted on such an item, so that older records can be read, and
+  nothing is to read it
+  ([#13](https://github.com/Open-Aviation-Solutions/training-shared-kernel/issues/13)).
   A record is dual or solo as the lesson was flown, not as the lesson plans
   it: `TrainingRecord::check` refuses neither difference, a dual record of a
   lesson planned as solo being checked with no planned standard, and
