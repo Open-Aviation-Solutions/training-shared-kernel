@@ -28,11 +28,14 @@ The crate holds, in one crate and two modules:
   citing the source versions it was graded against, with its subject (the
   flight, referenced by icao-shared-kernel's `Flight` id, never embedded, and
   its aircraft) and its assessments; and a certification of competence.
-  A grade's standard required is optional: the grade of an item the lesson
-  plans a standard for holds that one, and another item's holds none. A level
-  is still accepted on such an item, so that older records can be read, and
-  nothing is to read it
+  A grade's standard required is optional. The grade of an item the lesson
+  plans a standard for holds that one. A criterion the instructor added holds
+  none in a new record; a level is accepted there only so that older records
+  can be read, and is not to be shown or gone by
   ([#13](https://github.com/Open-Aviation-Solutions/training-shared-kernel/issues/13)).
+  An item of a lesson planned as solo, flown dual, may hold a standard the
+  instructor chose, or none
+  ([pilot-training#53](https://github.com/Open-Aviation-Solutions/pilot-training/issues/53)).
   A record is dual or solo as the lesson was flown, not as the lesson plans
   it: `TrainingRecord::check` refuses neither difference, a dual record of a
   lesson planned as solo being checked with no planned standard, and
@@ -83,8 +86,8 @@ any user interface.
 
 ## Consumers
 
-`pilot-training` is to depend on this crate, and `au-casa` to implement its
-trait, in a `training` module behind a Cargo feature.
+`pilot-training` depends on this crate, and `au-casa` implements its trait, in
+a `training` module behind its `training` Cargo feature.
 
 Choose the best API, not the compatible one: while the crate is on `0.x`, a
 breaking change is fine, landed with a matching PR in each consumer.

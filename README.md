@@ -13,17 +13,16 @@ authority supplies its own.
 It is for developers of training software who want a State's rules to be
 supplied to the app, not built into it. It is written first for the
 [Open Aviation Solutions](https://github.com/Open-Aviation-Solutions) tools:
-[pilot-training](https://github.com/Open-Aviation-Solutions/pilot-training) is
-to use it, and [au-casa](https://github.com/Open-Aviation-Solutions/au-casa) to
-implement it for CASA, Australia's authority. The design is recorded in
-pilot-training's
+[pilot-training](https://github.com/Open-Aviation-Solutions/pilot-training)
+uses it, and [au-casa](https://github.com/Open-Aviation-Solutions/au-casa)
+implements it for CASA, Australia's authority, in its `training` feature. The
+design is recorded in pilot-training's
 [ADR 0002](https://github.com/Open-Aviation-Solutions/pilot-training/blob/main/ADRs/0002-training-kernel-model-and-trait.md).
 
 ## Status
 
-Written, and not yet released: its first release is to be `0.1.0`
-([#1](https://github.com/Open-Aviation-Solutions/training-shared-kernel/issues/1)). Until `1.0` a breaking release is a minor
-version, so take it by a caret range, as
+Released on [crates.io](https://crates.io/crates/training-shared-kernel). Until
+`1.0` a breaking release is a minor version, so take it by a caret range, as
 [`INSTRUCTIONS.md`, "Consumers"](INSTRUCTIONS.md#consumers) sets out.
 
 What it holds, in two modules:
@@ -35,8 +34,8 @@ What it holds, in two modules:
   trainee's enrolment in a course; a training record of one lesson, citing the
   source versions it was graded against, with the flight it was trained on
   (referenced by icao-shared-kernel's `Flight` id, with its aircraft) and its
-  assessments, whose grades hold a standard required only where the lesson
-  plans one; and a certification of competence.
+  assessments, whose grades need a standard required only for an item the
+  lesson plans a standard for; and a certification of competence.
 - **`authority`**: the trait an authority implements (its sources, and in each
   its competency model, grading scales and courses; its assessment types; on
   which separate flights each criterion's final standard was met; and whether the final standard of each group of criteria whose competence the
@@ -45,8 +44,8 @@ What it holds, in two modules:
 
 What it does not hold:
 
-- Any one State's rules. CASA's are to be in au-casa, and the kernel names
-  none of CASA's levels.
+- Any one State's rules. CASA's are in au-casa, and the kernel names none of
+  CASA's levels.
 - Data: the competency standards and courses are an authority's data, read
   through the authority.
 - Storage: no repositories, databases or file formats. How a record is stored
@@ -66,7 +65,7 @@ their State's regulations.
   the training app, whose use cases work over this crate's models and call
   each authority through its trait.
 - **[au-casa](https://github.com/Open-Aviation-Solutions/au-casa)**: CASA's
-  rules, which are to implement this crate's trait.
+  rules, which implement this crate's trait in its `training` feature.
 - **[icao-shared-kernel](https://github.com/Open-Aviation-Solutions/icao-shared-kernel)**:
   ICAO's terms, including the authority's identity, which this crate
   depends on.

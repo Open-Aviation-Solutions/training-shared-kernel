@@ -309,11 +309,12 @@ fn enrolment() -> Enrolment {
 }
 
 /// A record of lesson 1 on the given flight, achieving `achieved` in each of
-/// `items`.
+/// `items`. The lesson plans `start` only: any other item is one the
+/// instructor added, with no standard required.
 fn record(flight: u128, achieved: &str, items: &[&str]) -> TrainingRecord {
     let grade = |item: &str| Grade {
         item: ItemId::new(item),
-        required: Some(LevelId::new("A")),
+        required: (item == "start").then(|| LevelId::new("A")),
         achieved: LevelId::new(achieved),
     };
     TrainingRecord {
@@ -557,9 +558,9 @@ fn a_record_may_be_dual_where_the_lesson_plans_solo_or_solo_where_dual() {
     let example = Example::new();
     let (model, course, scale) = (example.model(), example.course(), Example::scale());
     assert_eq!(solo_of_dual().check(&model, &course, &scale), Ok(()));
-    // `start` is planned solo and `stop` not at all: neither has a planned
-    // standard, so either may have no standard required, or, in an older
-    // record, any level of the scale.
+    // Neither has a planned standard. `start` is planned solo, so it may
+    // hold a standard the instructor chose, or none. `stop` is not planned,
+    // so the instructor added it: none, or a level in an older record.
     for item in ["start", "stop"] {
         for required in [None, Some("A"), Some("B")] {
             let mut record = dual_of_solo(item);
